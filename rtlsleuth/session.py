@@ -38,14 +38,16 @@ FORBIDDEN = re.compile(r"\$(?!signed|unsigned|clog2)\w+|`include|\binitial\b|\bf
 
 
 class Session:
-    def __init__(self, bug, group, sid, model="", names="hidden"):
+    def __init__(self, bug, group, sid, model="", names="hidden", source=None):
+        """source: a design file with unknown problems (debug.py) instead of an experiment with injected bugs"""
         bugs = bug.split("+")
-        self.multi, self.group, self.hidden = len(bugs) > 1, group, names == "hidden"
+        self.multi, self.group, self.hidden = len(bugs) > 1 or bool(source), group, names == "hidden"
         self.file = "cpu.v" if self.hidden else "picorv32.v"             # the real name would tell the agent which CPU it is
         self.max_tests, self.max_calls = (MULTI["tests"], MULTI["calls"]) if self.multi else (MAX_TESTS, MAX_CALLS)
         self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.rtl = Path(self.dir.name, "picorv32.v")
-        self.start = hide.hidden(inject(*bugs)) if self.hidden else inject(*bugs)      # the text the agent sees and edits
+        text = Path(source).read_text(encoding="utf-8") if source else inject(*bugs)
+        self.start = hide.hidden(text) if self.hidden else text      # the text the agent sees and edits
         self.text = self.start
         self.c = self.find(self.build())[0] if self.multi else cases.load(bug)
         self.t0 = time.time()
@@ -55,6 +57,8 @@ class Session:
         self.log = {"id": sid, "bug": bug, "group": group, "names": names, "model": model, "finish": None, "patch": "", "steps": [],
                     "case": {"long_n": len(self.c["long"]), "short": rv32.listing(short) if short else [], "diff": d, "long_diff": self.c["long_diff"],
                              "shrink_seconds": self.c.get("shrink_seconds"), "shrink_sims": self.c.get("shrink_sims")}}
+        if source:
+            self.log["design"] = "cpu"
         self.save()
 
     def find(self, vvp):

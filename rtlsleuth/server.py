@@ -3,6 +3,7 @@ RTLDEBUG_SESSION = {"bug": ..., "group": ..., "id": ..., "model": ...} chooses t
 import json
 import os
 import sys
+from pathlib import Path
 
 from session import TOOLS, Session
 
@@ -36,6 +37,13 @@ def main():
         SPEC["edit"] = (SPEC["edit"][0].replace("picorv32.v", "the file with the bug"), *SPEC["edit"][1:])
         SPEC["test"] = ("Compile the current source and run the testbench. Limited number of runs.", {}, [])
         SPEC["case"] = ("The failing testbench: files and first wrong outputs.", {}, [])
+    more = {}
+    if cfg.get("kind") == "design":                       # a design file from debug.py
+        import session
+        import target_session
+        more = {"source": cfg["source"]}
+        session.SESSIONS = target_session.SESSIONS = Path(cfg["folder"])
+        cfg |= {"bug": "design", "group": "D", "target": cfg["design"], "kind": "experiment" if cfg["design"] == "cpu" else "target", "names": "original"}
     if cfg.get("kind") == "target":
         import importlib
 
@@ -68,7 +76,7 @@ def main():
         elif method == "tools/list":
             r = {"tools": tools}
         elif method == "tools/call":
-            s = s or Session(cfg["bug"], cfg["group"], cfg["id"], cfg.get("model", ""), cfg.get("names", "hidden"))
+            s = s or Session(cfg["bug"], cfg["group"], cfg["id"], cfg.get("model", ""), cfg.get("names", "hidden"), **more)
             out = s.call(p.get("name"), p.get("arguments") or {})
             r = {"content": [{"type": "text", "text": out}], "isError": out.startswith("error")}
         elif method == "ping":

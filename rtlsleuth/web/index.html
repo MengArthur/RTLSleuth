@@ -215,8 +215,15 @@ kbd { font: 12px var(--mono); border: 1px solid var(--line); border-radius: 3px;
 .live[hidden] { display: none; }
 .live details { position: relative; }
 .live summary { cursor: pointer; }
-#buglist { position: absolute; z-index: 9; width: min(560px, 86vw); max-height: 330px; overflow: auto; padding: 8px 12px; margin-top: 6px; background: var(--card, Canvas); border: 1px solid var(--line, #8886); border-radius: 8px; box-shadow: 0 8px 24px #0004; }
-#buglist label { display: flex; gap: 8px; padding: 4px 0; align-items: baseline; }
+#files a { margin-right: 12px; font-weight: 600; }
+.intro { max-width: 1000px; padding: 34px 6px; }
+.intro[hidden] { display: none; }
+.intro h2 { font-size: 34px; margin: 0 0 10px; }
+.intro p { font-size: 19px; line-height: 1.55; }
+.intro ol { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 26px 0 0; }
+.intro li { border-top: 3px solid var(--accent); padding-top: 10px; line-height: 1.45; }
+.intro li b { display: block; font-size: 20px; }
+body.idle nav, body.idle main, body.idle footer, body.idle .story h1, body.idle #story { display: none; }
 #livemsg.bad { color: var(--bad, #c33); }
 </style>
 </head>
@@ -229,16 +236,21 @@ kbd { font: 12px var(--mono); border: 1px solid var(--line); border-radius: 3px;
       <p id="story">A random test program gives the wrong result on a RISC-V CPU. The agent follows the wrong value back through the waveform to the code that caused it.</p>
     </div>
     <div class="pick">
-      <label>Recorded session <select id="pick"></select></label>
+      <label>Earlier runs <select id="pick"></select></label>
       <button id="theme" type="button">Theme</button>
     </div>
   </header>
   <form id="live" class="live" hidden aria-label="Run the agent">
-    <b>Run the agent</b>
-    <label>Design <select id="design"><option value="cpu">CPU (PicoRV32)</option><option value="npu">NPU (8x8 systolic array)</option><option value="gpu">GPU (tiny-gpu, as published)</option></select></label>
-    <details id="bugbox"><summary id="bugsum">Plant bugs</summary><div id="buglist"></div></details>
-    <button class="main" type="submit" id="go">Run</button><output id="livemsg"></output>
+    <label>Design under test <select id="design"></select></label>
+    <label id="own" hidden>Verilog file <input id="file" type="file" accept=".v,.sv"></label>
+    <button class="main" type="submit" id="go">Run regression and debug</button><output id="livemsg"></output>
+    <span id="files" hidden><a href="/api/patch">Patch to review</a> <a href="/api/fixed">Fixed Verilog</a> <a href="/api/report">Debug report</a></span>
   </form>
+  <section id="intro" class="intro" hidden>
+    <h2>Which line of Verilog is wrong?</h2>
+    <p>Load a design and run its regression. If tests fail, the agent looks for the cause, fixes it, and goes on until the regression is clean. You get a patch to review.</p>
+    <ol><li><b>Shrink</b> a failing test of 151 instructions becomes 1 to 5</li><li><b>Trace</b> the wrong value is followed back to the line that produced it</li><li><b>Fix</b> the agent decides on the cause and makes the smallest change</li><li><b>Verify</b> 1,300 new tests that the agent never saw</li></ol>
+  </section>
   <nav aria-label="Progress"><ol class="stages" id="stages"></ol><div id="trend" hidden></div></nav>
   <main>
     <section id="prog" aria-label="Failing program"></section>
@@ -410,17 +422,22 @@ const enter = r => { const d = r.parent.n[r.kind].find(x => isRef(x, r.n)); retu
 const KIND = {
   cpu1: { group: "CPU, one bug", h1: "An AI agent traces a CPU bug to its line of Verilog",
     p: "A random test program gives the wrong result on the PicoRV32 RISC-V CPU. The program is shrunk to a few instructions, the agent follows the wrong value back through the waveform to the code that caused it, and its fix is checked by formal proof.",
-    foot: "The bug was planted on purpose in a copy of PicoRV32, so the correct answer is known." },
+    foot: "The bug was injected for the benchmark in a copy of PicoRV32, so the correct answer is known." },
   cpuN: { group: "CPU, several bugs", h1: "An AI agent works through several bugs in one CPU",
     p: "Several bugs are in the PicoRV32 RISC-V CPU at the same time, and the agent is not told how many. It traces one failing program to its cause, changes the source, runs the tests again and takes the next failure, until all programs pass.",
-    foot: "The bugs were planted on purpose in a copy of PicoRV32, so the correct answer is known." },
+    foot: "The bugs were injected for the benchmark in a copy of PicoRV32, so the correct answer is known." },
   gpu: { group: "GPU, published design", h1: "An AI agent debugs a published GPU",
     p: "Published design, no injected bugs: tiny-gpu is tested as its author published it, and nobody knows how many bugs it has. The agent traces one failing kernel to its cause, changes the source, runs the tests again and takes the next failure.",
     foot: "The GPU is the open-source tiny-gpu. No bugs were injected; only the syntax was converted so that free simulators accept it. Long source listings are left out of this page." },
   npu: { group: "NPU, several bugs", h1: "An AI agent works through several bugs in an NPU",
     p: "Several bugs are in an NPU for int8 matrix products at the same time, and the agent is not told how many. It traces one failing job to its cause, changes the source, runs the tests again and takes the next failure, until all tests pass.",
-    foot: "The bugs were planted on purpose in a copy of the design, so the correct answer is known." } };
-const kindOf = s => s.target === "gpu" || s.target === "npu" ? s.target : s.bug.includes("+") ? "cpuN" : "cpu1";
+    foot: "The bugs were injected for the benchmark in a copy of the design, so the correct answer is known." } };
+/** Runs of debug.py: a design file, nothing known about its bugs. */
+const UNIT = { cpu: "RISC-V CPU", gpu: "GPU", npu: "NPU" };
+const OWN = s => s.design && { h1: `An AI agent debugs a failing ${UNIT[s.design]}`,
+  p: "The regression fails and nobody knows why. The agent traces one failing test to its cause, changes the source, runs the tests again and takes the next failure, until the regression is clean.",
+  foot: "The agent and the checks get only the design file: no information about the bugs, and no correct version to compare with." };
+const kindOf = s => s.target === "gpu" || s.target === "npu" ? s.target : s.bug.includes("+") || s.design ? "cpuN" : "cpu1";
 
 /** "N of M random tests fail" in the answer of case or test. */
 function failCount(text) {
@@ -524,13 +541,14 @@ function judge(s) {
   if (!g.compiled) return is("no", "Not fixed", "not fixed", "The edited source does not compile.");
   if (!H || H.passed < H.total) {
     const n = (g.bugs_fixed || []).length, all = s.bug.split("+").length;
-    return is("no", "Not fixed", "not fixed", (g.bugs_fixed && s.multi ? `${n} of ${all} planted bugs are fixed, but ` : "") + `the ${unit} still fails some of the ${tests} that the agent never saw.`);
+    return is("no", "Not fixed", "not fixed", (g.bugs_fixed && s.multi ? `${n} of ${all} injected bugs are fixed, but ` : "") + `the ${unit} still fails some of the ${tests} that the agent never saw.`);
   }
   if (g.more && g.more.passed < g.more.total) return is("no", "Not fixed", "not fixed", `The ${unit} passes the first hidden ${tests}, but fails some of the additional ones.`);
   if (g.same_text || p && p.how === "same text") return is("ok", "Proven equal", "proven equal", "The agent brought back exactly the original source text, so the design is the original one again.");
   if (p && p.proven) return is("ok", "Proven equal", "proven equal", `The fixed ${unit} passes ${tests} the agent never saw, and Yosys proves that it behaves like the original one.`);
-  if (s.kind === "gpu") return is("alt", "Passes all hidden tests", "passes all hidden tests", "The changed GPU passes every test that the agent never saw. A proof is not possible here, because there is no correct original to compare with.");
+  if (s.kind === "gpu" && !s.design) return is("alt", "Passes all hidden tests", "passes all hidden tests", "The changed GPU passes every test that the agent never saw. A proof is not possible here, because there is no correct original to compare with.");
   if (p) return is("alt", "Passes all hidden tests", "passes, different circuit", `The fixed ${unit} passes every test that the agent never saw, but Yosys cannot prove it equal to the original: it is a different circuit. That is not a wrong fix; it is tested, not proven.`);
+  if (s.design) return is("ok", "Regression clean", "regression clean", `The fixed ${unit} passes ${num(H.total)} new ${tests} that the agent never saw.`);
   return is("alt", "Passes all hidden tests", "passes, no proof", `The fixed ${unit} passes every test that the agent never saw. No proof was run.`);
 }
 
@@ -828,22 +846,23 @@ function side() {
   if (s.kind === "gpu") fact("Design", "Published design, no injected bugs");
   if (g) {
     const H = g.hidden, ran = H && (H.run ?? H.total), p = g.proof;
-    if (g.bugs_fixed) fact("Planted bugs", `${g.bugs_fixed.length} of ${s.bug.split("+").length} fixed`, h("ul", { class: "names" }, s.bug.split("+").map(b => h("li", { class: g.bugs_fixed.includes(b) ? "yes" : "" }, `${g.bugs_fixed.includes(b) ? "\u2713" : "\u2715"} ${b}`))));
-    else if (s.kind === "npu") fact("Planted bugs", h("ul", { class: "names" }, s.bug.split("+").map(b => h("li", { class: "plain" }, b))));
+    if (g.bugs_fixed) fact("Injected bugs", `${g.bugs_fixed.length} of ${s.bug.split("+").length} fixed`, h("ul", { class: "names" }, s.bug.split("+").map(b => h("li", { class: g.bugs_fixed.includes(b) ? "yes" : "" }, `${g.bugs_fixed.includes(b) ? "\u2713" : "\u2715"} ${b}`))));
+    else if (s.kind === "npu" && !s.design) fact("Injected bugs", h("ul", { class: "names" }, s.bug.split("+").map(b => h("li", { class: "plain" }, b))));
     if (same) fact("Source text", "The same as the original, apart from spaces. No further test or proof is needed.");
     else {
-      if (g.compiled && H) fact(`Hidden ${tests}`, H.passed === H.total ? `${num(H.passed + (g.more ? g.more.passed : 0))} of ${num(H.total + (g.more ? g.more.total : 0))} passed` : h("span", { class: "badtext" }, `${num(ran - H.passed)} of ${num(ran)} failed${ran < H.total ? `; stopped early, ${num(H.total)} were planned` : ""}`),
+      if (g.compiled && H) fact(s.design ? "New tests" : `Hidden ${tests}`, H.passed === H.total ? `${num(H.passed + (g.more ? g.more.passed : 0))} of ${num(H.total + (g.more ? g.more.total : 0))} passed` : h("span", { class: "badtext" }, `${num(ran - H.passed)} of ${num(ran)} failed${ran < H.total ? `; stopped early, ${num(H.total)} were planned` : ""}`),
         g.failures && Object.keys(g.failures).length > 0 && h("p", { class: "small" }, Object.entries(g.failures).map(([k, n]) => `${FIELD[k] || k}: ${n}`).join(", ")));
       if (p) fact("Formal proof", p.proven ? [`${num(p.points)} points proven equal`, h("p", { class: "small" }, "A point is one signal bit compared with the original for every possible input, not only for the tests that ran.")]
         : [`${num(p.points)} points compared; different from the original, or not provable, in:`, h("ul", { class: "names" }, (p.unproven || []).map(n => h("li", { class: "plain" }, n)))]);
-      else if (g.compiled) fact("Formal proof", s.kind === "gpu" ? "Not possible, there is no correct original" : v.tone === "no" ? "Not run, tests already fail" : "Not run");
+      else if (g.compiled && !s.design) fact("Formal proof", s.kind === "gpu" ? "Not possible, there is no correct original" : v.tone === "no" ? "Not run, tests already fail" : "Not run");
     }
-    if (s.finish && g.line_error != null) fact("Reported line", g.line_error === 0 ? "exactly the planted bug" : `${many(g.line_error, "line")} from the planted bug`);
+    if (s.finish && g.line_error != null) fact("Reported line", g.line_error === 0 ? "exactly the injected bug" : `${many(g.line_error, "line")} from the injected bug`);
   }
   if (u.seconds != null) fact("Agent time", time(u.seconds));
   if (u.input_tokens != null) fact("Tokens", `${num(u.input_tokens)} read, ${num(u.output_tokens)} written`);
+  if (s.usage.cost_usd) fact("LLM cost", `$${s.usage.cost_usd.toFixed(3)}`);
   if (s.model || u.model) fact("Model", u.model || s.model);
-  if (s.group) fact("Tools given", GROUP[s.group] || s.group);
+  if (s.group) if (!s.design) fact("Tools given", GROUP[s.group] || s.group);
   if (s.names === "hidden") fact("Signal names", "Replaced by meaningless ones such as n070, so the agent cannot rely on what it remembers about this CPU");
   box.replaceChildren(h("div", { class: "verdict " + v.tone }, h("p", { class: "big" }, v.title), h("dl", { class: "facts" }, facts)),
     h("div", null, h("h2", null, s.multi ? "All changes together" : "Fix"), s.patch ? diffView(s.patch) : h("p", { class: "muted" }, "The source was not changed.")));
@@ -885,10 +904,12 @@ function play() {
   pos === last() ? go(0) : (label(), wait());
 }
 function choose(i, p) {
+  document.body.classList.remove("idle");
+  $("#intro").hidden = true;
   playing = false;
   clearTimeout(timer);
   s = prepare(DATA[i]);
-  const k = KIND[s.kind];
+  const k = OWN(s) || KIND[s.kind];
   $("h1").textContent = k.h1;
   $("#story").textContent = k.p;
   $("#foot").textContent = `${k.foot} Everything shown here comes from the recorded session files. The replay speed is chosen for reading; the times next to the steps are the real ones.`;
@@ -901,11 +922,11 @@ function choose(i, p) {
 }
 
 function picker() {
-  const name = d => d.kind === "cpu1" ? d.bug : d.id.split("_")[0] + (d.kind === "gpu" ? "" : ` ${d.kind === "npu" ? d.id.split("_")[1] || "" : ""}`).trimEnd(), names = DATA.map(name);
+  const name = d => d.design ? `${UNIT[d.design]}${/-(a|b)_/.test(d.id) ? `, revision ${d.id.match(/-(a|b)_/)[1].toUpperCase()}` : ""}` : d.kind === "cpu1" ? d.bug : d.id.split("_")[0] + (d.kind === "gpu" ? "" : ` ${d.kind === "npu" ? d.id.split("_")[1] || "" : ""}`).trimEnd(), names = DATA.map(name);
   for (const [k, { group }] of Object.entries(KIND)) {
     const opts = DATA.map((d, i) => {
-      const twin = names.filter(n => n === names[i]).length > 1, run = d.id.match(/_(\d+)$/), more = [d.multi && d.kind !== "gpu" && `${d.bug.split("+").length} bugs`, twin && `tools ${d.group}`, twin && run && `run ${run[1]}`].filter(Boolean).join(", ");
-      return d.kind === k && h("option", { value: i }, `${names[i]}${more ? ` (${more})` : ""}: ${d.verdict.short}`);
+      const twin = names.filter(n => n === names[i]).length > 1, run = d.id.match(/_(\d+)$/), more = d.design ? [] : [d.multi && d.kind !== "gpu" && `${d.bug.split("+").length} bugs`, twin && `tools ${d.group}`, twin && run && `run ${run[1]}`].filter(Boolean).join(", ");
+      return d.kind === k && h("option", { value: i }, `${names[i]}${more.length ? ` (${more})` : ""}: ${d.verdict.short}`);
     }).filter(Boolean);
     if (opts.length) $("#pick").append(h("optgroup", { label: group }, opts));
   }
@@ -929,6 +950,7 @@ function start() {
     else if (e.key === " " && !e.target.closest("button, summary, a")) { e.preventDefault(); play(); }
   });
   const from = () => {
+    if (LIVE && !location.hash.includes("case=")) return;                                  // the platform starts with an empty page
     const q = new URLSearchParams(location.hash.slice(1)), named = DATA.findIndex(d => d.id === q.get("case")), i = Math.max(0, named < 0 ? DATA.findIndex(d => d.verdict.tone === "ok" && d.path) : named), n = DATA[i].frames.length - 1;
     choose(i, q.get("step") === "end" ? n : parseInt(q.get("step"), 10) || 0);
     if (q.get("play")) play();
@@ -937,27 +959,23 @@ function start() {
   from();
 }
 
-/** Only with app.py: start a session and show its log while the agent works. */
+/** Only with app.py: load a design, start a run and show its log while the agent works. */
 async function live() {
   $("#live").hidden = false;
+  document.body.classList.add("idle");
+  $("#intro").hidden = false;
+  $("#pick").prepend(h("option", { value: "", selected: true, disabled: true }, "Choose ..."));
   const get = async url => {
     for (let k = 0; ; k++) {
       try { return await (await fetch(url, { signal: AbortSignal.timeout(4000) })).json(); }
       catch (e) { if (k === 7) throw e; await new Promise(r => setTimeout(r, 400 + 300 * k)); }
     }
   };
-  const opts = await get("/api/options"), msg = (t, bad) => { $("#livemsg").textContent = t; $("#livemsg").className = bad ? "bad" : ""; };
-  const chosen = () => [...document.querySelectorAll("#buglist input:checked")].map(e => e.value);
-  const count = () => { const n = chosen().length; $("#bugsum").textContent = n ? `${many(n, "bug")} planted` : "Plant bugs"; for (const e of document.querySelectorAll("#buglist input")) e.disabled = !e.checked && n >= 4; };
-  const fill = () => {
-    const d = $("#design").value, start = { cpu: ["branch-flush", "lh-unsigned"], npu: ["skew-column-5", "settle-short", "relu-zero"] }[d] || [];
-    $("#bugbox").hidden = d === "gpu";
-    $("#buglist").replaceChildren(...opts[d].map(b => h("label", null, h("input", { type: "checkbox", value: b.id, checked: start.includes(b.id) }), h("span", null, h("b", null, b.unit), `: ${b.cause}`))));
-    $("#buglist").onchange = count;
-    count();
-  };
-  $("#design").onchange = fill;
-  fill();
+  const msg = (t, bad) => { $("#livemsg").textContent = t; $("#livemsg").className = bad ? "bad" : ""; };
+  const own = () => { const m = $("#design").value.match(/^my-(\w+)$/); return m && m[1]; };
+  for (const [k, v] of Object.entries(await get("/api/options"))) $("#design").append(h("option", { value: k }, v));
+  $("#design").append(h("option", { value: "my-cpu" }, "My version of the CPU ..."), h("option", { value: "my-npu" }, "My version of the NPU ..."));
+  $("#design").onchange = () => { $("#own").hidden = !own(); };
   let old = "", timer2 = null;
   const show = (x, running) => {
     const text = JSON.stringify(x) + running;
@@ -975,17 +993,18 @@ async function live() {
       const r = await get("/api/live");
       if (r.session) show(r.session, r.running);
       $("#go").disabled = r.running;
-      if (r.error) msg(r.error, true);
-      else if (r.running) msg(!r.session ? "Looking for a failing test and shrinking it ..." : r.session.finish ? "Checking the fix: hidden tests and proof ..." : "The agent is working ...");
-      else if (r.id) msg("Finished. Press Replay to see it again.");
+      $("#files").hidden = !r.files;
+      msg(r.error || r.message, !!r.error);
       timer2 = r.running ? setTimeout(poll, 1000) : null;
     } catch (e) { msg("The server does not answer.", true); $("#go").disabled = false; }
   };
   $("#live").onsubmit = async e => {
     e.preventDefault();
-    $("#bugbox").open = false;
-    const r = await (await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ design: $("#design").value, bugs: chosen() }) })).json();
-    if (r.error) return msg(r.error, true);
+    const file = own() && $("#file").files[0];
+    if (own() && !file) return msg("Choose a Verilog file first.", true);
+    const body = own() ? { design: own(), text: await file.text() } : { sample: $("#design").value };
+    const a = await (await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+    if (a.error) return msg(a.error, true);
     old = "";
     clearTimeout(timer2);
     poll();

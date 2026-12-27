@@ -118,3 +118,13 @@ def test_npu_matches_reference_and_shows_a_bug(tmp_path):
     assert all(npu.check(v, npu.generate(s), s) is None for s in range(6))
     v = npu.build(npu.inject(npu.BUGS[0]["id"]), tmp_path)
     assert any(npu.check(v, npu.generate(s), s) for s in range(60))
+
+
+@sim
+def test_debug_says_nothing_about_a_clean_design(tmp_path, monkeypatch):
+    import debug
+    monkeypatch.setattr(debug, "RUNS", tmp_path)
+    monkeypatch.setattr(debug, "REGRESSION", range(2000, 2006))
+    said = []
+    assert debug.debug("cpu", cpu.GOLDEN.read_text(encoding="utf-8"), "clean", say=said.append) is None
+    assert "Nothing to debug" in said[-1]

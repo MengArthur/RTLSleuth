@@ -12,3 +12,4 @@ rtlsleuth/results/
 rtlsleuth/web/replay.html
 # tiny-gpu has no licence: downloaded, never committed
 rtlsleuth/third_party/tiny-gpu/*.sv
+rtlsleuth/runs/

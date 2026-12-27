@@ -1,6 +1,6 @@
 # RTLSleuth
 
-**An LLM agent that debugs chip designs: it shrinks a failing test, traces the wrong value back to the faulty line of Verilog, fixes it, and has every fix verified. 93% repaired instead of 80%, at 72% lower LLM cost.**
+**An LLM agent that finds and fixes RTL bugs at 72% lower LLM cost. Exact tools search for the root cause, the LLM only decides. 93% of buggy CPUs repaired, against 80% for the same agent without these tools.**
 
 一個會自己替晶片設計除錯的 AI agent：把失敗的測試縮到最短、沿著波形追到出錯的那一行 Verilog、修好並驗證。和只能重跑測試的 agent 相比，修好率從 80% 提高到 93%，LLM 成本少 72%。
 
@@ -9,9 +9,9 @@
 
 [Slides (PDF)](slides/RTLSleuth_slides.pdf) · [Slides with the demo video (PPTX)](slides/RTLSleuth_slides.pptx) · [Demo video](docs/demo.mp4) · [Replay page](docs/replay.html) (download and open, no installation)
 
-![The agent finds and fixes several bugs in a RISC-V CPU](docs/demo.gif)
+![A RISC-V CPU fails its regression; the agent finds and fixes three bugs](docs/demo.gif)
 
-*The platform: plant bugs in a design, start the agent, and watch every step. The chain in the middle is the wrong value, followed back to the line that produced it.*
+*Load a design, run its regression, get a patch to review. Here all 100 random tests of a CPU fail; the agent finds three different bugs in it, and 1,300 new tests pass, for about 2 cents. (Sped up, waiting time removed.)*
 
 ## Highlights
 
@@ -103,11 +103,21 @@ cd rtlsleuth
 python app.py                       # the platform: http://127.0.0.1:8765
 ```
 
-Without the web page:
+Or from the command line, on your own version of the CPU:
+
+```bash
+python debug.py my_cpu.v --design cpu     # regression -> agent -> runs/<name>/patch.diff, fixed.v, report.md
+python debug.py --sample cpu-a            # an example with unknown problems
+```
+
+Nothing about the bugs is known in advance; a clean design ends with "Nothing to debug". A design needs a reference model and a testbench. They are included for
+PicoRV32 (RV32IM), tiny-gpu and the NPU; `gpu.py` and `npu.py` show what another design has to provide.
+
+The experiments:
 
 ```bash
 python cpu.py 100                                    # 100 random programs: original CPU against the reference model
-python cases.py lh-unsigned                          # plant one bug, find a failing program, shrink it, trace it
+python cases.py lh-unsigned                          # one benchmark bug: find a failing program, shrink it, trace it
 python run.py --bugs lh-unsigned --groups D          # one agent session, graded at the end
 python gpu.py fetch && python gpu.py 40              # 40 random kernels on tiny-gpu
 python run.py --sets --groups B D --parallel 4       # the comparison (24 CPUs, four bugs each)
@@ -119,7 +129,7 @@ pytest ../tests
 
 | Path | What |
 |---|---|
-| `rtlsleuth/app.py`, `web/` | Demo platform and replay page |
+| `rtlsleuth/debug.py`, `app.py`, `web/` | Debug a design from the command line or in the browser; replay page |
 | `rtlsleuth/rv32.py`, `cpu.py`, `gpu.py`, `npu.py`, `tb/` | Reference models, random tests, lock-step comparison |
 | `rtlsleuth/shrink.py` | Test shrinking |
 | `rtlsleuth/trace.py` | Back-trace on netlist and waveform |
@@ -134,7 +144,7 @@ The agent has no shell and no file access, only the MCP tools. It cannot change 
 
 ## Notes on the experiments
 
-- The bugs in the CPU and the NPU are planted; the correct design is known, which is what makes hidden grading and proof possible. On a new design the agent has only the tests.
+- In the experiments, the bugs in the CPU and the NPU are injected; the correct design is known, which is what makes hidden grading and proof possible. On a new design the agent has only the tests.
 - Not proven equal does not mean wrong: some fixes are a different circuit that passes every test.
 - PicoRV32 is well known. Its signal names were replaced by codes, but in the first set the file name was still visible. The clean check removes it.
 - The Skill was written after the first set of bugs, before the second.

@@ -36,12 +36,14 @@ def check_all(t, vvp, seeds, tests=None):
 
 
 class Session:
-    def __init__(self, bug, group, sid, model="", target="gpu"):
+    def __init__(self, bug, group, sid, model="", target="gpu", source=None):
         self.t, self.group = importlib.import_module(target), group
         self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.start = self.text = self.t.inject(*bug.split("+")) if bug != "original" else self.t.original()
+        self.start = self.text = Path(source).read_text(encoding="utf-8") if source else self.t.inject(*bug.split("+")) if bug != "original" else self.t.original()
         self.t0, self.tests, self.passed, self.tr, self.warned = time.time(), 0, None, None, False
         self.log = {"id": sid, "bug": bug, "target": target, "group": group, "model": model, "finish": None, "patch": "", "steps": [], "progress": []}
+        if source:
+            self.log["design"] = target
         self.c = self.find(self.build())
         self.save()
 
