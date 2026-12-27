@@ -1,0 +1,218 @@
+[
+ {
+  "id": "sltu-signed",
+  "unit": "ALU",
+  "level": 1,
+  "cause": "unsigned comparison is done as signed",
+  "line": 1243,
+  "old": "\t\t\talu_ltu = reg_op1 < reg_op2;",
+  "new": "\t\t\talu_ltu = $signed(reg_op1) < $signed(reg_op2);"
+ },
+ {
+  "id": "sra-by-4",
+  "unit": "shifter",
+  "level": 2,
+  "cause": "the 4-bit step of an arithmetic right shift fills with 0 instead of the sign",
+  "line": 1840,
+  "old": "reg_op1 <= $signed(reg_op1) >>> 4;",
+  "new": "reg_op1 <= reg_op1 >>> 4;"
+ },
+ {
+  "id": "shift-3",
+  "unit": "shifter",
+  "level": 2,
+  "cause": "a remaining shift amount of 3 takes the 4-bit step",
+  "line": 1835,
+  "old": "TWO_STAGE_SHIFT && reg_sh >= 4",
+  "new": "TWO_STAGE_SHIFT && reg_sh >= 3"
+ },
+ {
+  "id": "lh-unsigned",
+  "unit": "load/store",
+  "level": 1,
+  "cause": "lh does not sign-extend",
+  "line": 1904,
+  "old": "reg_out <= $signed(mem_rdata_word[15:0]);",
+  "new": "reg_out <= mem_rdata_word[15:0];"
+ },
+ {
+  "id": "load-lane-2",
+  "unit": "load/store",
+  "level": 1,
+  "cause": "a byte load from address offset 2 takes byte 1",
+  "line": 423,
+  "old": "2'b10: mem_rdata_word = {24'b0, mem_rdata[23:16]};",
+  "new": "2'b10: mem_rdata_word = {24'b0, mem_rdata[15: 8]};"
+ },
+ {
+  "id": "sh-strobe",
+  "unit": "load/store",
+  "level": 1,
+  "cause": "the byte strobes of sh look at address bit 0 instead of bit 1",
+  "line": 411,
+  "old": "mem_la_wstrb = reg_op1[1] ? 4'b1100 : 4'b0011;",
+  "new": "mem_la_wstrb = reg_op1[0] ? 4'b1100 : 4'b0011;"
+ },
+ {
+  "id": "sb-data",
+  "unit": "load/store",
+  "level": 2,
+  "cause": "sb puts byte 1 of the register on the odd byte lanes",
+  "line": 418,
+  "old": "mem_la_wdata = {4{reg_op2[7:0]}};",
+  "new": "mem_la_wdata = {2{reg_op2[15:0]}};"
+ },
+ {
+  "id": "store-imm",
+  "unit": "decoder",
+  "level": 1,
+  "cause": "the store offset is built from the wrong instruction bits",
+  "line": 1130,
+  "old": "decoded_imm <= $signed({mem_rdata_q[31:25], mem_rdata_q[11:7]});",
+  "new": "decoded_imm <= $signed({mem_rdata_q[31:25], mem_rdata_q[24:20]});"
+ },
+ {
+  "id": "link-address",
+  "unit": "control",
+  "level": 1,
+  "cause": "the return address is computed from the next pc instead of the current pc",
+  "line": 1317,
+  "old": "cpuregs_wrdata = reg_pc + (latched_compr ? 2 : 4);",
+  "new": "cpuregs_wrdata = reg_next_pc + (latched_compr ? 2 : 4);"
+ },
+ {
+  "id": "branch-writes-rd",
+  "unit": "control",
+  "level": 3,
+  "cause": "a taken branch no longer clears the destination register number, so it writes a register",
+  "line": 1812,
+  "old": "\t\t\t\t\tlatched_rd <= 0;\n\t\t\t\t\tlatched_store <= TWO_CYCLE_COMPARE ?",
+  "new": "\t\t\t\t\tlatched_store <= TWO_CYCLE_COMPARE ?"
+ },
+ {
+  "id": "bge-equal",
+  "unit": "ALU",
+  "level": 1,
+  "cause": "bge is not taken when both operands are equal",
+  "line": 1258,
+  "old": "\t\t\t\talu_out_0 = !alu_lts;",
+  "new": "\t\t\t\talu_out_0 = !alu_lts && !alu_eq;"
+ },
+ {
+  "id": "bgeu-signed",
+  "unit": "ALU",
+  "level": 2,
+  "cause": "bgeu uses the signed comparison",
+  "line": 1260,
+  "old": "\t\t\t\talu_out_0 = !alu_ltu;",
+  "new": "\t\t\t\talu_out_0 = !alu_lts;"
+ },
+ {
+  "id": "auipc-pc",
+  "unit": "control",
+  "level": 2,
+  "cause": "auipc adds the next pc instead of its own pc",
+  "line": 1642,
+  "old": "reg_op1 <= instr_lui ? 0 : reg_pc;",
+  "new": "reg_op1 <= instr_lui ? 0 : reg_next_pc;"
+ },
+ {
+  "id": "sltiu-group",
+  "unit": "decoder",
+  "level": 3,
+  "cause": "sltiu is missing from the group that selects the unsigned comparison",
+  "line": 862,
+  "old": "is_sltiu_bltu_sltu <= |{instr_sltiu, instr_bltu, instr_sltu};",
+  "new": "is_sltiu_bltu_sltu <= |{instr_bltu, instr_sltu};"
+ },
+ {
+  "id": "mulhsu-sign",
+  "unit": "multiplier",
+  "level": 2,
+  "cause": "mulhsu treats rs1 as unsigned",
+  "line": 2215,
+  "old": "instr_rs1_signed = |{instr_mulh, instr_mulhsu};",
+  "new": "instr_rs1_signed = |{instr_mulh};"
+ },
+ {
+  "id": "mul-steps",
+  "unit": "multiplier",
+  "level": 3,
+  "cause": "the multiplier stops one step early for mul",
+  "line": 2291,
+  "old": "mul_counter <= (instr_any_mulh ? 63 - STEPS_AT_ONCE : 31 - STEPS_AT_ONCE);",
+  "new": "mul_counter <= (instr_any_mulh ? 63 - STEPS_AT_ONCE : 30 - STEPS_AT_ONCE);"
+ },
+ {
+  "id": "div-by-zero-sign",
+  "unit": "divider",
+  "level": 3,
+  "cause": "dividing a negative number by zero negates the all-ones result",
+  "line": 2476,
+  "old": "outsign <= (instr_div && (pcpi_rs1[31] != pcpi_rs2[31]) && |pcpi_rs2) ||",
+  "new": "outsign <= (instr_div && (pcpi_rs1[31] != pcpi_rs2[31])) ||"
+ },
+ {
+  "id": "rem-sign",
+  "unit": "divider",
+  "level": 2,
+  "cause": "the sign of rem depends on both operands instead of the dividend only",
+  "line": 2476,
+  "old": "|| (instr_rem && pcpi_rs1[31]);",
+  "new": "|| (instr_rem && (pcpi_rs1[31] != pcpi_rs2[31]));"
+ },
+ {
+  "id": "div-compare",
+  "unit": "divider",
+  "level": 2,
+  "cause": "the divider does not subtract when divisor and dividend are equal",
+  "line": 2498,
+  "old": "if (divisor <= dividend) begin",
+  "new": "if (divisor < dividend) begin"
+ },
+ {
+  "id": "jalr-prefetch",
+  "unit": "control",
+  "level": 3,
+  "cause": "jalr starts the prefetch of the next sequential instruction",
+  "line": 1573,
+  "old": "mem_do_prefetch <= !instr_jalr && !instr_retirq;",
+  "new": "mem_do_prefetch <= !instr_retirq;"
+ },
+ {
+  "id": "branch-flush",
+  "unit": "control",
+  "level": 3,
+  "cause": "a taken branch does not cancel the instruction that was already prefetched",
+  "line": 1818,
+  "old": "\t\t\t\t\t\tdecoder_trigger <= 0;\n\t\t\t\t\t\tset_mem_do_rinst = 1;",
+  "new": "\t\t\t\t\t\tset_mem_do_rinst = 1;"
+ },
+ {
+  "id": "rem-negative-divisor",
+  "unit": "divider",
+  "level": 3,
+  "cause": "rem uses a negative divisor without taking its absolute value",
+  "line": 2475,
+  "old": "divisor <= ((instr_div || instr_rem) && pcpi_rs2[31] ?",
+  "new": "divisor <= (instr_div && pcpi_rs2[31] ?"
+ },
+ {
+  "id": "lhu-group",
+  "unit": "load/store",
+  "level": 3,
+  "cause": "lhu is not marked as a load without sign extension",
+  "line": 1890,
+  "old": "latched_is_lu <= is_lbu_lhu_lw;",
+  "new": "latched_is_lu <= instr_lbu || instr_lw;"
+ },
+ {
+  "id": "stale-alu-flag",
+  "unit": "control",
+  "level": 3,
+  "cause": "the flag that selects the ALU result is not cleared, so the next load writes an old ALU value",
+  "line": 1530,
+  "old": "\t\t\t\tlatched_stalu <= 0;\n\t\t\t\tlatched_branch <= 0;\n\t\t\t\tlatched_is_lu <= 0;",
+  "new": "\t\t\t\tlatched_branch <= 0;\n\t\t\t\tlatched_is_lu <= 0;"
+ }
+]

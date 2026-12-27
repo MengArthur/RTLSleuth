@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>RTLSleuth: an agent that debugs chip designs</title>
+<meta name="description" content="Replay of an AI agent that traces a wrong value in a RISC-V CPU back to the faulty Verilog line, fixes it, and has the fix proven.">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f3f5f6, #10151a); --panel: light-dark(#ffffff, #171e24); --ink: light-dark(#172027, #e2e9ee);
+  --muted: light-dark(#53616c, #9aa8b3); --line: light-dark(#d3dae0, #2c3740); --grid: light-dark(#e6ebee, #222c34);
+  --bad: light-dark(#b3261e, #ff8f80); --bad-bg: light-dark(#fbe8e6, #3b201e);
+  --good: light-dark(#17683e, #6fd19c); --good-bg: light-dark(#e2f2e9, #17322a);
+  --accent: light-dark(#1b5a8c, #86bdf0); --accent-bg: light-dark(#e2edf6, #1a2e40);
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", ui-monospace, monospace;
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+h1, h2, h3, p, ol, ul, dl, dd, pre { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+button, select, input { font: inherit; color: inherit; }
+button, select { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; min-height: 36px; padding: 4px 12px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, pre, .mono { font-family: var(--mono); font-size: 13px; }
+.wrap { max-width: 1480px; margin: 0 auto; padding: 20px 24px 40px; }
+.muted { color: var(--muted); }
+.badtext { color: var(--bad); } .goodtext { color: var(--good); }
+h2 { font-size: 15px; font-weight: 650; margin-bottom: 8px; }
+
+header { display: flex; gap: 12px 32px; align-items: flex-start; flex-wrap: wrap; }
+header .story { flex: 1 1 520px; }
+h1 { font-size: 25px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; text-wrap: balance; }
+header p { max-width: 86ch; margin-top: 6px; color: var(--muted); }
+.pick { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.pick label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); min-width: 0; }
+.pick select { color: var(--ink); font-size: 15px; max-width: min(400px, 100%); text-overflow: ellipsis; }
+
+.stages { display: grid; grid-template-columns: repeat(4, 1fr); margin: 18px 0 20px; }
+.stages button { width: 100%; height: 100%; text-align: left; background: none; border: 0; border-top: 3px solid var(--line); border-radius: 0; padding: 8px 10px 4px 0; display: block; line-height: 1.35; }
+.stages b { display: block; font-weight: 600; color: var(--muted); }
+.stages span { font-size: 13px; color: var(--muted); }
+.stages .now button { border-color: var(--accent); } .stages .now b { color: var(--ink); }
+.stages .done button { border-color: var(--good); } .stages .done b { color: var(--ink); }
+.stages .fail button { border-color: var(--bad); } .stages .fail b { color: var(--bad); }
+
+main { display: grid; gap: 20px 28px; grid-template-columns: minmax(0, 1fr); }
+main > section { min-width: 0; }
+@media (min-width: 800px) {
+  main { grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  #prog { grid-area: 1 / 1; } #steps { grid-area: 2 / 1; } #stage { grid-area: 1 / 2 / 3 / 3; } #side { grid-column: 2; }
+}
+@media (min-width: 1240px) {
+  main { grid-template-columns: 300px minmax(0, 1fr) 380px; }
+  #side { grid-area: 1 / 3 / 3 / 4; }
+}
+
+/* failing program */
+.count { font-size: 21px; font-weight: 650; line-height: 1.25; }
+.listing { margin: 8px 0 12px; border-left: 2px solid var(--line); }
+.listing li { font: 13px/1.75 var(--mono); padding: 0 8px; white-space: pre-wrap; }
+.listing .hit { background: var(--bad-bg); box-shadow: -2px 0 0 var(--bad); }
+.cmp { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; align-items: baseline; }
+.cmp dd { font: 600 16px/1.5 var(--mono); overflow-wrap: anywhere; }
+.cmp dt { color: var(--muted); font-size: 13px; }
+.cmp mark { background: var(--bad-bg); color: var(--bad); }
+.small { font-size: 13px; color: var(--muted); }
+
+/* step list */
+#steps ol { border-top: 1px solid var(--line); }
+#steps button { display: grid; grid-template-columns: 22px 52px minmax(0, 1fr) auto; gap: 6px; width: 100%; min-height: 32px; padding: 4px 6px; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; align-items: baseline; font-size: 13px; color: var(--muted); }
+#steps button:hover { background: var(--accent-bg); }
+#steps .t { font: 600 13px var(--mono); }
+#steps .a { font: 12.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#steps .seen { color: var(--ink); }
+#steps [aria-current] { background: var(--accent-bg); color: var(--ink); box-shadow: inset 3px 0 var(--accent); }
+#steps .n, #steps .c { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* player */
+.player { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; align-items: center; background: var(--bg); padding: 6px 0 10px; }
+.player input { flex: 1 1 60px; min-width: 40px; accent-color: var(--accent); }
+.player .main { min-width: 84px; background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+.player output { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px 20px; min-height: 420px; }
+.say { font-size: 19px; line-height: 1.42; margin: 4px 0 14px; max-width: 62ch; text-wrap: pretty; overflow-wrap: anywhere; }
+.call { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.call b { font: 600 14px var(--mono); color: var(--accent); }
+.call .mono { overflow-wrap: anywhere; }
+pre, .code { overflow: auto; max-height: 460px; white-space: pre; tab-size: 2; line-height: 1.55; }
+pre.wrapit { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code div, .diff div { display: flex; width: max-content; min-width: 100%; font: 13px/1.6 var(--mono); }
+.code i, .diff i { font-style: normal; color: var(--muted); flex: none; width: 5ch; text-align: right; margin-right: 1.5ch; user-select: none; }
+.diff { tab-size: 2; border-block: 1px solid var(--line); padding: 4px 0; }
+.diff i { width: 4.5ch; margin-right: 1ch; }
+.diff div { width: auto; }
+.diff span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.diff .add { background: var(--good-bg); } .diff .del { background: var(--bad-bg); }
+.diff .add u { color: var(--good); } .diff .del u { color: var(--bad); }
+.diff u { text-decoration: none; font-weight: 700; width: 2ch; flex: none; }
+.diff .hunk { color: var(--muted); padding-left: 1ch; }
+details { margin-top: 14px; } summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+details pre { margin-top: 8px; }
+.status { font-weight: 600; font-size: 17px; margin-bottom: 6px; }
+
+/* the 151 instructions */
+.marks { display: flex; flex-wrap: wrap; gap: 4px; max-width: 560px; margin: 6px 0 16px; }
+.marks i { width: 14px; height: 14px; background: var(--muted); border-radius: 2px; }
+.marks .off { background: var(--grid); }
+.marks .on { background: var(--bad); }
+
+/* back-trace: columns are clock cycles, rows are signals */
+.chain { position: relative; }
+.chain svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.chain .cyc { height: 24px; position: relative; font: 12px var(--mono); color: var(--muted); }
+.chain .cyc span, .chain .cyc em { position: absolute; }
+.chain .cyc span { transform: translateX(-50%); }
+.chain .cyc em { font-style: normal; font-family: var(--sans); left: calc(var(--lanes) + 14px); transform: none; white-space: nowrap; }
+.chain li { padding: 5px 0 9px calc(var(--lanes) + 14px); min-width: 0; }
+.chain .sig { font: 600 14px/1.6 var(--mono); overflow-wrap: anywhere; }
+.chain .val { padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); font-weight: 600; }
+.chain .wrong .val { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+.chain .tag { font: 12.5px var(--sans); color: var(--muted); margin-left: 8px; }
+.chain .src { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+.chain .src i { font-style: normal; color: var(--muted); margin-right: 1ch; }
+.chain .why { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.chain .why code { font-size: 12.5px; }
+.chain .why details { display: inline; margin: 0; }
+.chain .why summary { display: inline; text-decoration: underline; }
+.chain .old .sig, .chain .old .src { font-weight: 400; color: var(--muted); }
+.chain .old .val { font-weight: 400; }
+.chain .fault .src { background: var(--bad-bg); box-shadow: 0 0 0 1px var(--bad); border-radius: 3px; padding: 3px 7px; margin: 3px 0; color: var(--ink); }
+.chain .flag { font: 650 13px var(--sans); color: var(--bad); }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.legend svg { width: 24px; height: 10px; margin-right: 5px; }
+.ln { fill: none; stroke: var(--muted); stroke-width: 1.6; } .ln.bad { stroke: var(--bad); stroke-width: 2.4; } .ln.cond { stroke-dasharray: 3 4; }
+.held { stroke: var(--muted); stroke-width: 5; opacity: .35; } .held.bad { stroke: var(--bad); }
+.dot { fill: var(--panel); stroke: var(--muted); stroke-width: 2; } .dot.bad { fill: var(--bad); stroke: var(--bad); }
+.dot.end { fill: var(--bad); stroke: var(--bad); }
+.lane { stroke: var(--grid); }
+.more { margin-top: 6px; font-size: 13px; min-height: 32px; }
+
+/* waveform table */
+.scroll { overflow-x: auto; }
+.wave { border-collapse: collapse; font: 12.5px/1.5 var(--mono); }
+.wave th { font-weight: 500; text-align: left; padding: 4px 12px 4px 0; min-width: 96px; max-width: 210px; overflow-wrap: anywhere; position: sticky; left: 0; background: var(--panel); }
+.wave thead th { color: var(--muted); } .wave thead td { color: var(--muted); border: 0; }
+.wave td { border: 1px solid var(--line); border-width: 1px 1px 1px 2px; border-left-color: var(--muted); padding: 3px 7px; white-space: nowrap; min-width: 34px; }
+.wave .wrong { background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+
+.stages .alt button { border-color: var(--accent); }
+
+/* several bugs: failing tests over time */
+#trend { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 4px 24px; align-items: center; margin: 16px 0 18px; border-block: 1px solid var(--line); padding: 10px 0 8px; }
+#trend[hidden], #stages[hidden] { display: none; }
+#trend .big { font-size: 34px; line-height: 1.1; font-weight: 650; }
+#trend .big small { font-size: 17px; font-weight: 500; color: var(--muted); }
+.plot { position: relative; height: 128px; cursor: pointer; }
+.plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.plot text { font: 12px var(--sans); fill: var(--muted); }
+.plot .lab { font-weight: 600; font-size: 13px; fill: var(--ink); }
+.plot .axis { stroke: var(--line); } .plot .fail { fill: none; stroke: var(--bad); stroke-width: 2; stroke-linejoin: round; }
+.plot .wash { fill: var(--bad); opacity: .09; }
+.plot .run { fill: var(--bad); stroke: var(--bg); stroke-width: 2; } .plot .run.zero { fill: var(--good); }
+.plot .now { stroke: var(--accent); stroke-width: 1.5; } .plot .edit { stroke: var(--accent); stroke-width: 2; }
+.tip { position: absolute; z-index: 6; top: -8px; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; font-size: 13px; white-space: nowrap; }
+.drop { font-size: 24px; font-weight: 650; margin-bottom: 8px; } .drop small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.fixes li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 2px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.fixes b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.fixes .code { overflow: visible; max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
+.fixes button { min-height: 0; border: 0; padding: 0; background: none; text-decoration: underline; color: var(--accent); }
+.edits > li { margin-bottom: 14px; } .edits .last { font-weight: 600; color: var(--ink); }
+.test { max-height: 240px; margin: 8px 0; font-size: 12.5px; border-left: 2px solid var(--line); padding-left: 8px; }
+.key { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); margin: -2px 0 8px; }
+.key input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+@media (min-width: 800px) { #steps ol { max-height: 620px; overflow-y: auto; } }
+@media (max-width: 799px) { #trend { grid-template-columns: minmax(0, 1fr); } #steps ol { max-height: 420px; overflow-y: auto; } .fixes li { grid-template-columns: minmax(0, 1fr); } }
+
+/* patch and verdict */
+#side { display: grid; gap: 24px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.verdict { border-left: 4px solid var(--line); padding: 2px 0 2px 16px; }
+.verdict.ok { border-color: var(--good); } .verdict.alt { border-color: var(--accent); } .verdict.no { border-color: var(--bad); }
+.verdict .big { font-size: 25px; line-height: 1.2; font-weight: 650; margin-bottom: 4px; }
+.verdict.ok .big { color: var(--good); } .verdict.alt .big { color: var(--accent); } .verdict.no .big { color: var(--bad); }
+.facts { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 7px 12px; margin-top: 12px; }
+.facts dt { color: var(--muted); font-size: 13px; line-height: 23px; }
+.facts dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.names { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.names li { font: 12.5px var(--mono); color: var(--bad); background: var(--bad-bg); border-radius: 3px; padding: 1px 6px; overflow-wrap: anywhere; }
+.names .yes { color: var(--good); background: var(--good-bg); } .names .plain { color: var(--ink); background: var(--grid); }
+footer { margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+footer p { max-width: 95ch; }
+kbd { font: 12px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; background: var(--panel); }
+
+@media (max-width: 799px) {
+  .wrap { padding: 14px 14px 32px; }
+  h1 { font-size: 21px; }
+  .pick { width: 100%; } .pick label { flex: 1 1 200px; } .pick select { width: 100%; max-width: 100%; min-width: 0; }
+  .stages { gap: 0 6px; } .stages b { font-size: 13px; } .stages span { font-size: 12px; } .stages button { padding-right: 2px; }
+  .card { padding: 14px; min-height: 340px; } .say { font-size: 17px; }
+  .player { gap: 6px; } .player button { padding: 4px 9px; } .player .main { min-width: 72px; }
+  #steps button { min-height: 40px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .playing .chain li.new { animation: show .35s both; animation-delay: calc(var(--k) * 130ms); }
+  .playing .chain .grow { animation: show .3s both; animation-delay: calc(var(--k) * 130ms); }
+  @keyframes show { from { opacity: 0; } }
+}
+.brand { margin: 0 0 2px; font-weight: 700; letter-spacing: .04em; color: var(--accent, inherit); }
+.live { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 14px 0; padding: 10px 14px; border: 1px solid var(--line, #8886); border-radius: 8px; }
+.live[hidden] { display: none; }
+.live details { position: relative; }
+.live summary { cursor: pointer; }
+#buglist { position: absolute; z-index: 9; width: min(560px, 86vw); max-height: 330px; overflow: auto; padding: 8px 12px; margin-top: 6px; background: var(--card, Canvas); border: 1px solid var(--line, #8886); border-radius: 8px; box-shadow: 0 8px 24px #0004; }
+#buglist label { display: flex; gap: 8px; padding: 4px 0; align-items: baseline; }
+#livemsg.bad { color: var(--bad, #c33); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="story">
+      <p class="brand">RTLSleuth</p>
+      <h1>An AI agent traces a CPU bug to its line of Verilog</h1>
+      <p id="story">A random test program gives the wrong result on a RISC-V CPU. The agent follows the wrong value back through the waveform to the code that caused it.</p>
+    </div>
+    <div class="pick">
+      <label>Recorded session <select id="pick"></select></label>
+      <button id="theme" type="button">Theme</button>
+    </div>
+  </header>
+  <form id="live" class="live" hidden aria-label="Run the agent">
+    <b>Run the agent</b>
+    <label>Design <select id="design"><option value="cpu">CPU (PicoRV32)</option><option value="npu">NPU (8x8 systolic array)</option><option value="gpu">GPU (tiny-gpu, as published)</option></select></label>
+    <details id="bugbox"><summary id="bugsum">Plant bugs</summary><div id="buglist"></div></details>
+    <button class="main" type="submit" id="go">Run</button><output id="livemsg"></output>
+  </form>
+  <nav aria-label="Progress"><ol class="stages" id="stages"></ol><div id="trend" hidden></div></nav>
+  <main>
+    <section id="prog" aria-label="Failing program"></section>
+    <section id="stage" aria-label="Replay">
+      <div class="player" role="group" aria-label="Replay controls">
+        <button id="play" class="main" type="button">Play</button>
+        <button id="prev" type="button" aria-label="Previous step">&larr;</button>
+        <button id="next" type="button" aria-label="Next step">&rarr;</button>
+        <input id="seek" type="range" min="0" step="1" aria-label="Position in the session">
+        <output id="clock"></output>
+        <select id="speed" aria-label="Replay speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select>
+      </div>
+      <article class="card" id="card" aria-live="polite"></article>
+    </section>
+    <section id="steps" aria-label="Steps of the agent"><h2>What the agent did</h2><label class="key"><input id="key" type="checkbox"> Play only traces, edits and tests</label><ol></ol></section>
+    <section id="side" aria-label="Fix and verdict"></section>
+  </main>
+  <footer>
+    <p id="foot"></p>
+    <p>Keys: <kbd>&larr;</kbd> <kbd>&rarr;</kbd> step, <kbd>Space</kbd> play or pause.</p>
+  </footer>
+</div>
+<script>
+"use strict";
+const DATA = /*DATA*/null;
+const LIVE = /*LIVE*/false;
+
+// ---------------------------------------------------------------- helpers
+const $ = q => document.querySelector(q);
+const add = (e, kids) => { for (const k of kids.flat(9)) if (k != null && k !== false) e.append(k); return e; };
+const attrs = (e, a) => { for (const [k, v] of Object.entries(a || {})) if (v != null && v !== false) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); return e; };
+const h = (tag, a, ...kids) => add(attrs(document.createElement(tag), a), kids);          // text always goes in as text, never as HTML
+const S = (tag, a, ...kids) => add(attrs(document.createElementNS("http://www.w3.org/2000/svg", tag), a), kids);
+const num = n => n == null ? "?" : Number(n).toLocaleString("en-US");
+const time = s => s == null ? "?" : s < 60 ? `${Math.round(s)} s` : `${Math.floor(Math.round(s) / 60)} min ${Math.round(s) % 60} s`;
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const many = (n, w) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
+const norm = v => { v = String(v ?? "").toLowerCase(); return /^x+$/.test(v) ? "x" : v.replace(/^0x0*(?=.)/, "").replace(/^0+(?=.)/, ""); };
+
+const TOOL = {
+  case: "read the failing test", why: "trace a value back to the source line that set it", values: "look at the waveform",
+  search: "search the Verilog", read: "read the Verilog", edit: "change the Verilog", test: "compile and run the random tests", finish: "end the session" };
+const FIELD = { "rd value": "result written to the register", rd: "destination register", pc: "program counter", "store address": "store address",
+  "store byte mask": "bytes written by the store", "store data": "stored data", retire: "next instruction", hang: "the design stops", "missing store": "a store is missing", output: "output value", "output order": "order of the output rows" };
+const GROUP = { A: "source only, one edit, no tests", B: "tests, but no shrinking or back-trace", C: "tests and shrinking, but no back-trace", D: "all tools" };
+
+// ---------------------------------------------------------------- reading the back-trace (format: Trace.text in trace.py)
+const HEAD = /^\s*([\w.$\[\]:\\]+) = (\S+) in cycle (\d+)(?:, unchanged until cycle (\d+))?(.*)$/;
+function refs(text, cycle) {
+  return [...text.matchAll(/([\w.$\[\]:\\]+)=([^\s,]+)(?: \(cycle (\d+)\))?/g)].map(m => ({ name: m[1], value: m[2], cycle: m[3] ? +m[3] : cycle }));
+}
+function parseWhy(text) {
+  const nodes = [];
+  let n = null;
+  for (const l of text.split("\n")) {
+    let m = l.match(HEAD);
+    if (m) {
+      n = { name: m[1], value: m[2], cycle: +m[3], held: m[4] ? +m[4] : null, input: (m[5].match(/input of the (?:CPU|design)/) || [""])[0], reg: /register/.test(m[5]), line: null, code: "", cond: [], data: [], file: "" };
+      n.key = `${n.name}@${n.cycle}`;
+      nodes.push(n);
+    } else if (!n) continue;
+    else if ((m = l.match(/^\s*line (\d+): (.*)$/))) { n.line = +m[1]; n.code = m[2]; }
+    else if ((m = l.match(/^\s*(register file entry|memory) (.*)$/))) n.file = `${m[1].replace(" entry", "")} ${m[2]}`;
+    else if ((m = l.match(/^\s*selected by: (.*)$/))) n.cond = refs(m[1], n.cycle);
+    else if ((m = l.match(/^\s*from: (.*)$/))) n.data = refs(m[1], n.cycle);
+  }
+  return nodes;
+}
+/** x[7:0] is also a part of x: the agent may ask for the whole signal after seeing a part of it. */
+const part = /\[\d+:\d+\]$/, sameName = (a, b) => a === b || part.test(a) !== part.test(b) && a.replace(part, "") === b.replace(part, "");
+const isRef = (r, n) => sameName(r.name, n.name) && r.cycle >= n.cycle && r.cycle <= (n.held ?? n.cycle);
+const link = (p, n) => p === n ? null : p.data.some(r => isRef(r, n)) ? "data" : p.cond.some(r => isRef(r, n)) ? "cond" : null;
+
+/** Shortest way from the wrong value to one of the targets; values first, conditions only when values do not lead there. */
+function route(root, targets, pool) {
+  for (const kinds of [["data"], ["data", "cond"]]) {
+    const from = new Map([[root, null]]), todo = [root];
+    while (todo.length) {
+      const p = todo.shift();
+      if (targets.includes(p)) {
+        const out = [];
+        for (let q = p; q; q = from.get(q)) out.unshift(q);
+        return out;
+      }
+      for (const n of pool) if (!from.has(n) && kinds.includes(link(p, n))) { from.set(n, p); todo.push(n); }
+    }
+  }
+  return null;
+}
+
+/** Rows of a drawing: every node gets the nearest earlier node that used it as parent; a parent is followed by its side
+    branches, then by the branch that carries the wrong value. */
+function layout(nodes, fresh, got, root) {
+  const rows = nodes.map(n => ({ n, parent: null, kind: null, kids: [], fresh: fresh.includes(n), wrong: false }));
+  rows.forEach((r, i) => {
+    for (const kind of ["data", "cond"]) for (let j = i - 1; j >= 0 && !r.parent; j--) if (link(rows[j].n, r.n) === kind) { r.parent = rows[j]; r.kind = kind; }
+    r.wrong = norm(r.n.value) === got && (r.parent ? r.parent.wrong && r.kind === "data" : r.n === root);
+    if (r.parent) r.parent.kids.push(r);
+  });
+  const out = [], size = r => 1 + r.kids.reduce((a, k) => a + size(k), 0);
+  const visit = r => { out.push(r); r.kids.sort((a, b) => a.wrong - b.wrong || size(a) - size(b)).forEach(visit); };
+  rows.filter(r => !r.parent).forEach(visit);
+  return out;
+}
+
+// ---------------------------------------------------------------- drawing the back-trace
+let redraw = null;
+const watch = new ResizeObserver(() => redraw && redraw());
+
+function chain(rows, opt = {}) {
+  const cycles = [...new Set(rows.flatMap(r => [r.n.cycle, r.n.held ?? r.n.cycle, ...(r.parent ? [enter(r)] : [])]))].sort((a, b) => a - b);
+  const svg = S("svg", { "aria-hidden": "true" }), top = h("div", { class: "cyc", "aria-hidden": "true" }), list = h("ol");
+  const box = h("div", { class: "chain" }, svg, top, list);
+  let k = 0;
+  for (const r of rows) {
+    const n = r.n, fault = opt.fault && n === opt.fault.node;
+    if (r.fresh || opt.all) r.k = k++;
+    const unused = n.data.filter(d => !rows.some(q => q.parent === r && isRef(d, q.n)));
+    const conds = n.cond.map(c => h("code", null, `${c.name}=${c.value}`));
+    const sep = a => a.flatMap((e, i) => i ? [", ", e] : [e]);
+    r.li = h("li", { class: [r.k != null && "new", r.wrong && "wrong", !r.fresh && !opt.all && "old", fault && "fault"].filter(Boolean).join(" "), style: `--k:${r.k ?? 0}` },
+      h("div", { class: "sig" }, n.name, " = ", h("span", { class: "val" }, n.value),
+        h("span", { class: "tag" }, `cycle ${n.cycle}${n.held ? `, kept until ${n.held}` : ""}${n.input ? `, ${n.input}` : n.file ? `, ${n.file}` : n.reg ? ", register" : ""}`)),
+      fault && h("div", { class: "flag" }, opt.fault.label),
+      n.line && h("div", { class: "src" }, h("i", null, n.line), n.code),
+      conds.length > 0 && h("div", { class: "why" }, "because ", sep(conds.slice(-3)),                    // the innermost conditions come last
+        conds.length > 3 && h("details", null, h("summary", null, ` and ${conds.length - 3} more`), " ", sep(conds.slice(0, -3)))),
+      unused.length > 0 && !opt.all && h("div", { class: "why" }, "from ", sep(unused.map(d => h("code", null, `${d.name}=${d.value}`)))));
+    list.append(r.li);
+  }
+  let end = null;
+  if (opt.fault && !opt.fault.node) {
+    end = h("li", { class: "fault new", style: `--k:${k}` }, h("div", { class: "flag" }, opt.fault.label), h("div", { class: "src" }, h("i", null, opt.fault.line), opt.fault.code || "picorv32.v"));
+    list.append(end);
+  }
+  redraw = () => {
+    const wide = box.clientWidth, w = Math.max(12, Math.min(38, (wide < 480 ? 92 : 230) / cycles.length)), X = c => (cycles.indexOf(c) + .5) * w, last = rows[rows.length - 1];
+    box.style.setProperty("--lanes", `${cycles.length * w}px`);
+    const skip = Math.ceil(24 / w);
+    top.replaceChildren(...cycles.map((c, i) => (cycles.length - 1 - i) % skip ? null : h("span", { style: `left:${X(c)}px` }, c)).filter(Boolean), h("em", null, wide < 480 ? "clock cycle" : "clock cycle; the trace goes back in time"));
+    const Y = li => li.offsetTop + 16;
+    svg.replaceChildren(...cycles.map(c => S("line", { class: "lane", x1: X(c), x2: X(c), y1: 22, y2: box.clientHeight })));
+    const under = [], over = [];
+    for (const r of rows) {
+      const y = Y(r.li), x = X(r.n.cycle), bad = r.wrong ? " bad" : "", grow = r.k != null ? " grow" : "", style = `--k:${r.k ?? 0}`;
+      if (r.parent) {
+        const x1 = X(r.parent.n.cycle), y1 = Y(r.parent.li), x2 = X(enter(r)), q = Math.min(8, Math.abs(x2 - x1)), s = Math.sign(x2 - x1);
+        under.push(S("path", { class: `ln${bad}${grow}${r.kind === "cond" ? " cond" : ""}`, style, d: x1 === x2 ? `M${x1} ${y1}V${y}` : `M${x1} ${y1}V${y - q}Q${x1} ${y} ${x1 + s * q} ${y}H${x2}` }));
+      }
+      if (r.n.held) under.push(S("line", { class: `held${bad}${grow}`, style, x1: x, x2: X(r.n.held), y1: y, y2: y }));
+      over.push(S("circle", { class: `dot${bad}${grow}${opt.fault && opt.fault.node === r.n ? " end" : ""}`, style, cx: x, cy: y, r: 5 }));
+    }
+    if (end) {
+      const x = X(last.n.cycle), y = Y(end);
+      under.push(S("path", { class: "ln bad cond grow", style: `--k:${k}`, d: `M${x} ${Y(last.li)}V${y}` }));
+      over.push(S("rect", { class: "dot end grow", style: `--k:${k}`, x: x - 5, y: y - 5, width: 10, height: 10 }));
+    }
+    svg.append(...under, ...over);
+  };
+  watch.disconnect();
+  watch.observe(box);
+  const key = (cls, text, dot) => h("span", null, S("svg", { viewBox: "0 0 24 10", "aria-hidden": "true" }, S("path", { class: "ln " + cls, d: "M0 5H24" }), dot && S("circle", { class: "dot " + cls, cx: 12, cy: 5, r: 4 })), text);
+  return [box, h("div", { class: "legend" }, rows.some(r => r.wrong) && key("bad", "carries the wrong value", true), rows.some(r => !r.wrong) && key("", "other value", true),
+    rows.some(r => r.kind === "cond") && key("cond", "decided which line was used"))];
+}
+const enter = r => { const d = r.parent.n[r.kind].find(x => isRef(x, r.n)); return r.n.held ?? d.cycle; };
+
+// ---------------------------------------------------------------- what kind of session is it
+const KIND = {
+  cpu1: { group: "CPU, one bug", h1: "An AI agent traces a CPU bug to its line of Verilog",
+    p: "A random test program gives the wrong result on the PicoRV32 RISC-V CPU. The program is shrunk to a few instructions, the agent follows the wrong value back through the waveform to the code that caused it, and its fix is checked by formal proof.",
+    foot: "The bug was planted on purpose in a copy of PicoRV32, so the correct answer is known." },
+  cpuN: { group: "CPU, several bugs", h1: "An AI agent works through several bugs in one CPU",
+    p: "Several bugs are in the PicoRV32 RISC-V CPU at the same time, and the agent is not told how many. It traces one failing program to its cause, changes the source, runs the tests again and takes the next failure, until all programs pass.",
+    foot: "The bugs were planted on purpose in a copy of PicoRV32, so the correct answer is known." },
+  gpu: { group: "GPU, published design", h1: "An AI agent debugs a published GPU",
+    p: "Published design, no injected bugs: tiny-gpu is tested as its author published it, and nobody knows how many bugs it has. The agent traces one failing kernel to its cause, changes the source, runs the tests again and takes the next failure.",
+    foot: "The GPU is the open-source tiny-gpu. No bugs were injected; only the syntax was converted so that free simulators accept it. Long source listings are left out of this page." },
+  npu: { group: "NPU, several bugs", h1: "An AI agent works through several bugs in an NPU",
+    p: "Several bugs are in an NPU for int8 matrix products at the same time, and the agent is not told how many. It traces one failing job to its cause, changes the source, runs the tests again and takes the next failure, until all tests pass.",
+    foot: "The bugs were planted on purpose in a copy of the design, so the correct answer is known." } };
+const kindOf = s => s.target === "gpu" || s.target === "npu" ? s.target : s.bug.includes("+") ? "cpuN" : "cpu1";
+
+/** "N of M random tests fail" in the answer of case or test. */
+function failCount(text) {
+  let m = text.match(/^(\d+) of (\d+) random (\w+) (?:still fail|fail at the moment)(?: \(before: (\d+)\))?/m);
+  if (m) return { n: +m[1], total: +m[2], what: m[3], before: m[4] == null ? null : +m[4] };
+  m = text.match(/^all (\d+) random (\w+) pass/);
+  return m ? { n: 0, total: +m[1], what: m[2], before: null } : null;
+}
+
+/** The failing test described in the answer of case or test (formats: t_case in session.py and target_session.py). */
+function failingTest(text) {
+  let m = text.match(/^First difference: retired instruction number \d+, reported in clock cycle (\d+)\n\s*instruction: (.*)\n\s*(.+?): wanted (.+?), got (.*)$/m);
+  if (m) {
+    const d = { cycle: +m[1], insn: m[2], field: m[3], want: m[4], got: m[5], where: "" }, x = text.match(/^\s*the CPU executed (.*)$/m), p = text.match(/^Program \((\d+) instructions(?:, automatically reduced from (\d+))?.*\n((?:.+\n?)*)/m);
+    if (x) d.executed = x[1];
+    if (p) { d.size = +p[1]; d.from = p[2] ? +p[2] : null; d.lines = p[3].trimEnd().split("\n").map(l => l.replace(/^[> ]\s*/, "")); }
+    return d;
+  }
+  m = text.match(/^First difference, in clock cycle (\d+): (.+?)((?:, (?:thread|job|row|column) \S+?)*): wanted (.+?), got (.+?)(?: {3}\((.*)\))?$/m);
+  if (!m) return null;
+  const rest = text.slice(m.index + m[0].length).replace(/\n\(\d+ test runs left\)\s*$/, "").trim();
+  return { cycle: +m[1], field: m[2], where: m[3].slice(2), want: m[4], got: m[5], insn: m[6] || "", body: rest };
+}
+
+// ---------------------------------------------------------------- one session: what is known at each step
+function prepare(s) {
+  if (s.ready) return s;
+  s.ready = true;
+  s.steps ||= []; s.patch ||= ""; s.usage ||= {};
+  s.kind = kindOf(s);
+  s.multi = s.kind !== "cpu1";
+  const c = s.case, target = s.kind === "gpu" || s.kind === "npu";
+  s.base = s.multi ? 1 : 2;                                     // number of frames before the first step
+  s.sawShort = target ? s.group === "D" : !"AB".includes(s.group || "D");
+  if (!s.multi) {
+    s.diff = s.sawShort ? c.diff : c.long_diff || c.diff;
+    s.short_n = c.short.filter((l, i) => !(i === c.short.length - 1 && /:\s*ebreak\s*$/.test(l))).length;
+  }
+  s.edits = []; s.trend = []; s.tests = [];
+  s.runs = [{ root: null, got: null, pool: [] }];              // the values change with every edit: one graph per version of the source
+  const seen = [];
+  s.steps.forEach((st, i) => {
+    st.result = String(st.result ?? "");
+    st.bad = st.ok === false || /^error\b/.test(st.result);
+    st.run = s.runs[s.runs.length - 1];
+    if (st.tool === "test" || st.tool === "case") {
+      st.count = st.bad ? null : failCount(st.result);
+      const now = st.bad ? null : failingTest(st.result);
+      if (st.tool === "test") {
+        st.pass = !st.bad && /^all\b/.test(st.result);
+        if (st.count) { st.before = st.count.before ?? (s.trend.length ? s.trend[s.trend.length - 1].n : null); s.trend.length || s.trend.push({ i: -1, t: 0, n: st.before, total: st.count.total, what: st.count.what }); s.trend.push({ i, t: st.t || 0, ...st.count }); }
+      } else if (st.count && !s.trend.length) s.trend.push({ i: -1, t: 0, ...st.count });
+      if (now && (st.tool === "test" || !s.tests.length)) {
+        const k = s.tests.length, cut = s.shrunk && s.shrunk[k];
+        if (cut) [now.from, now.size] = cut;
+        s.tests.push({ at: k ? i : -1, d: now });
+      }
+      if (s.multi && st.pass) s.tests.push({ at: i, d: null });
+    }
+    if (st.tool === "edit" && !st.bad) {
+      const m = st.result.match(/^edited:\n(\d+)/), a = st.args || {};
+      st.line = m ? +m[1] + (+m[1] === 1 ? 0 : 2) : null;
+      st.lines = String(a.old ?? "").split("\n").length;
+      s.edits.push(i);
+      s.runs.push({ root: null, got: null, pool: [] });
+    }
+    if (st.tool === "why" && !st.bad) {
+      const run = st.run, got = norm((s.multi ? (s.tests[s.tests.length - 1] || {}).d || {} : s.diff).got);
+      run.passing = st.passing = /^\((?:the reduced program|this test) passes/.test(st.result);
+      st.nodes = parseWhy(st.result).map(n => {
+        const old = run.pool.find(o => o.key === n.key);
+        if (!old) run.pool.push(n);
+        return old || n;
+      });
+      st.nodes = [...new Set(st.nodes)];
+      st.fresh = st.nodes.filter(n => !seen.includes(n));
+      seen.push(...st.fresh);
+      const first = st.nodes[0];
+      // without a signal name the trace starts at the wrong value; the test report can write it in another way (-5 for 0xfb)
+      if (first && !run.got && !st.passing && (!(st.args || {}).signal || norm(first.value) === got)) { run.root = first; run.got = norm(first.value); }
+      else if (first && !run.root) run.root = first;
+    }
+  });
+  s.finishAt = s.finish ? s.steps.map(x => x.tool).lastIndexOf("finish") : -1;
+  s.frames = [...(s.multi ? [{ kind: "start" }] : [{ kind: "long" }, { kind: "short" }]), ...s.steps.map((_, i) => ({ kind: "step", i })), { kind: "grade" }];
+  s.verdict = judge(s);
+  const g = s.grade, far = g && g.line_error;
+  s.foundLine = s.finish && g && (far != null ? far <= 1 : s.verdict.tone === "ok");
+  const named = s.foundLine ? "Faulty line" : "Line the agent named";
+  s.path = s.finish && !s.multi ? culprit(s, s.runs, s.finish.line, 1, named) : null;
+  if (s.multi) for (const i of s.edits) if (s.steps[i].line) s.steps[i].path = culprit(s, [s.steps[i].run], s.steps[i].line, s.steps[i].lines, "Edited line");
+  return s;
+}
+
+/** Three outcomes: proven equal (ok), passes everything but no proof (alt), not fixed (no). */
+function judge(s) {
+  const g = s.grade, H = g && g.hidden, p = g && g.proof, unit = { gpu: "GPU", npu: "NPU" }[s.kind] || "CPU", tests = s.kind === "gpu" || s.kind === "npu" ? "tests" : "programs";
+  const is = (tone, title, short, text) => ({ tone, title, short, text: text[0].toUpperCase() + text.slice(1) });
+  if (!g) return is("", "Not checked", "not checked", "This session has not been checked yet.");
+  if (!s.patch) return is("no", "Not fixed", "not fixed", "The agent ended without changing the source.");
+  if (!g.compiled) return is("no", "Not fixed", "not fixed", "The edited source does not compile.");
+  if (!H || H.passed < H.total) {
+    const n = (g.bugs_fixed || []).length, all = s.bug.split("+").length;
+    return is("no", "Not fixed", "not fixed", (g.bugs_fixed && s.multi ? `${n} of ${all} planted bugs are fixed, but ` : "") + `the ${unit} still fails some of the ${tests} that the agent never saw.`);
+  }
+  if (g.more && g.more.passed < g.more.total) return is("no", "Not fixed", "not fixed", `The ${unit} passes the first hidden ${tests}, but fails some of the additional ones.`);
+  if (g.same_text || p && p.how === "same text") return is("ok", "Proven equal", "proven equal", "The agent brought back exactly the original source text, so the design is the original one again.");
+  if (p && p.proven) return is("ok", "Proven equal", "proven equal", `The fixed ${unit} passes ${tests} the agent never saw, and Yosys proves that it behaves like the original one.`);
+  if (s.kind === "gpu") return is("alt", "Passes all hidden tests", "passes all hidden tests", "The changed GPU passes every test that the agent never saw. A proof is not possible here, because there is no correct original to compare with.");
+  if (p) return is("alt", "Passes all hidden tests", "passes, different circuit", `The fixed ${unit} passes every test that the agent never saw, but Yosys cannot prove it equal to the original: it is a different circuit. That is not a wrong fix; it is tested, not proven.`);
+  return is("alt", "Passes all hidden tests", "passes, no proof", `The fixed ${unit} passes every test that the agent never saw. No proof was run.`);
+}
+
+/** The way from the wrong value to a source line, if a back-trace went there. */
+function culprit(s, runs, L, count, name) {
+  const removed = {};
+  let at = 0;
+  for (const l of s.patch.split("\n").slice(2)) {
+    const m = l.match(/^@@ -(\d+)/);
+    if (m) at = +m[1]; else if (l[0] === "-") removed[at++] = l.slice(1).trim(); else if (l[0] === " ") at++;
+  }
+  const off = n => n.line < L ? L - n.line : Math.max(0, n.line - L - count + 1);
+  for (const near of [0, 1, 2, 3]) for (const run of runs) {
+    if (!run.root || run.passing) continue;
+    const goal = run.pool.filter(n => n.line && off(n) === near), way = goal.length && route(run.root, goal, run.pool);
+    if (way) return { way, run, fault: near ? { line: L, code: s.multi ? "" : removed[L], label: `${name}, ${many(near, "line")} from the last traced one` } : { node: way[way.length - 1], label: name } };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- output of each tool
+const raw = (text, open) => h("details", { open }, h("summary", null, "Raw tool output"), h("pre", { tabindex: 0 }, text));
+/** Cut the indentation that all lines share. */
+function dedent(lines) {
+  const full = lines.filter(l => l.trim());
+  let n = full.length ? full[0].match(/^\s*/)[0].length : 0;
+  while (n && !full.every(l => l.startsWith(full[0].slice(0, n)))) n--;
+  return n ? lines.map(l => l.slice(n)) : lines;
+}
+function numbered(text) {
+  const m = text.split("\n").map(l => l.match(/^(\d+): ?(.*)$/) || [l, "", l]), body = dedent(m.map(x => x[2]));
+  return h("div", { class: "code", tabindex: 0, role: "region", "aria-label": "Source lines" }, m.map((x, i) => h("div", null, h("i", null, x[1]), h("span", null, body[i] || " "))));
+}
+
+function diffView(patch) {
+  let a = 0, b = 0;
+  const out = [];
+  for (const l of patch.replace(/\n$/, "").split("\n")) {
+    const m = l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+    if (/^(--- a|\+\+\+ b)\//.test(l) && !a) continue;
+    if (m) { a = +m[1]; b = +m[2]; if (out.length) out.push(h("div", { class: "hunk" }, "...")); continue; }
+    const t = l[0], cls = t === "+" ? "add" : t === "-" ? "del" : "";
+    if (t === "\\") continue;
+    out.push(h("div", { class: cls }, h("i", null, t === "+" ? b : a), h("u", null, cls ? t === "-" ? "\u2212" : "+" : " "), h("span", null, l.slice(1) || " ")));
+    if (t !== "+") a++;
+    if (t !== "-") b++;
+  }
+  const code = out.map(e => e.lastChild).filter(e => e.tagName === "SPAN");
+  dedent(code.map(e => e.textContent)).forEach((x, i) => { code[i].textContent = x; });
+  return h("div", { class: "diff", role: "region", "aria-label": "Changed lines" }, out);
+}
+/** One edit call: common lines at the start and the end are context. */
+function swap(old, now) {
+  const a = String(old ?? "").split("\n"), b = String(now ?? "").split("\n"), min = Math.min(a.length, b.length);
+  let p = 0, q = 0;
+  while (p < min && a[p] === b[p]) p++;
+  while (q < min - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
+  const cut = (x, sign) => x.slice(p, x.length - q).map(l => sign + l), ctx = x => x.map(l => " " + l);
+  const d = diffView([...ctx(a.slice(Math.max(0, p - 2), p)), ...cut(a, "-"), ...cut(b, "+"), ...ctx(q ? a.slice(a.length - q, a.length - q + 2) : [])].join("\n"));
+  d.querySelectorAll("i").forEach(e => e.remove());             // the line numbers of a single edit are not known here
+  return d;
+}
+
+/** The waveform table turned on its side, like a waveform viewer: one row per signal, equal neighbours joined. */
+function waves(text, got) {
+  const all = text.split("\n"), top = all.findIndex(l => /^\s*cycle\b/.test(l)), rows = all.slice(Math.max(0, top)).filter(l => l.trim()).map(l => l.trim().split(/\s{2,}/));
+  if (rows.length < 2 || rows[0][0] !== "cycle" || rows.some(r => r.length !== rows[0].length)) return null;
+  const body = rows.slice(1);
+  return [all.slice(0, top).map(l => h("p", { class: "small" }, l)), h("div", { class: "scroll", tabindex: 0, role: "region", "aria-label": "Waveform values" }, h("table", { class: "wave" },
+    h("thead", null, h("tr", null, h("th", { scope: "row" }, "cycle"), body.map(r => h("td", null, r[0])))),
+    h("tbody", null, rows[0].slice(1).map((name, i) => {
+      const cells = [];
+      for (const r of body) { const v = r[i + 1], p = cells[cells.length - 1]; if (p && p.v === v) p.n++; else cells.push({ v, n: 1 }); }
+      return h("tr", null, h("th", { scope: "row" }, name), cells.map(c => h("td", { colspan: c.n, class: got.length > 1 && norm(c.v) === got && "wrong" }, c.v)));
+    }))))];
+}
+
+function whyView(s, st, i, all) {
+  if (!st.nodes || !st.nodes.length) return h("pre", { class: "wrapit", tabindex: 0 }, st.result);
+  const root = st.run.root, way = root && !st.nodes.includes(root) ? route(root, [st.nodes[0]], st.run.pool.filter(n => s.steps.slice(0, i + 1).some(q => q.run === st.run && q.nodes && q.nodes.includes(n)))) : null;
+  const nodes = [...new Set([...(way || []), ...st.nodes])], got = st.passing ? null : st.run.got;
+  let rows = layout(nodes, st.nodes, got, root), hidden = 0;
+  if (!all && rows.length > 9) {                                 // a wide trace: keep the wrong value, the way to the next question and the first levels
+    const next = s.steps.slice(i + 1).find(q => q.tool === "why" && q.run === st.run && q.nodes && q.nodes.length), keep = new Set();
+    const hold = r => { for (; r; r = r.parent) keep.add(r); };
+    rows.filter(r => r.wrong || way && way.includes(r.n) || next && r.n === next.nodes[0]).forEach(hold);
+    for (const n of nodes) if (keep.size < 8) hold(rows.find(r => r.n === n));
+    hidden = rows.length - keep.size;
+    rows = rows.filter(r => keep.has(r));
+  }
+  return [st.passing && h("p", { class: "small" }, "This test passes with the current source; the trace shows the passing run."),
+    chain(rows),
+    hidden > 0 && h("button", { type: "button", class: "more", onclick: e => { const b = e.currentTarget.parentNode; stop(); b.replaceChildren(...[whyView(s, st, i, true)].flat(9).filter(Boolean)); redraw(); } }, `Show ${many(hidden, "more value")}`)];
+}
+
+function pathView(s) {
+  if (s.path) return [h("h2", null, s.foundLine ? "The wrong value, followed back to the faulty line" : "The wrong value, followed back to the line the agent named"), way(s.path)];
+  return s.steps.some(x => x.nodes && x.nodes.length) && h("p", { class: "muted" }, `None of the back-traces stopped on line ${s.finish.line}.`);
+}
+const way = p => chain(layout(p.way, p.way, p.run.got, p.run.root), { fault: p.fault, all: true });
+
+function output(s, st, i) {
+  if (st.bad) return [h("p", { class: "status badtext" }, "The tool returned an error"), h("pre", { class: "wrapit", tabindex: 0 }, st.result)];
+  switch (st.tool) {
+    case "why": return [h("div", null, whyView(s, st, i)), raw(st.result)];
+    case "values": { const w = waves(st.result, st.run.got || norm((s.multi ? (s.tests.filter(t => t.at < i).pop() || {}).d || {} : s.diff).got)); return w ? [w, raw(st.result)] : h("pre", { tabindex: 0 }, st.result); }
+    case "read": case "search": return numbered(st.result);
+    case "edit": return [swap(st.args.old, st.args.new), st.path && h("div", { style: "margin-top:20px" }, h("h2", null, "The wrong value, followed back to the edited line"), way(st.path)), !st.path && s.multi && st.run.root && !st.run.passing && h("p", { class: "muted", style: "margin-top:14px" }, "No back-trace before this edit stopped on this line."), raw(st.result)];
+    case "test": {
+      const text = h("pre", { class: "wrapit", tabindex: 0 }, st.result);
+      if (st.count) return [h("p", { class: "drop" }, st.before != null && `${num(st.before)} \u2192 `, num(st.count.n), h("small", null, ` of ${num(st.count.total)} random ${st.count.what} fail`)),
+        h("p", { class: "status " + (st.pass ? "goodtext" : "") }, st.pass ? "All tests pass" : st.before != null && st.count.n < st.before ? "Fewer failures; the next failing test is on the left" : "Not fewer failures; the next failing test is on the left"), st.pass || raw(st.result)].filter(x => x !== true);
+      return [h("p", { class: "status " + (st.pass ? "goodtext" : "badtext") }, st.pass ? "All programs pass" : /^does not compile/.test(st.result) ? "Does not compile" : "Still failing"), text];
+    }
+    case "finish": return i === s.finishAt ? [h("p", { class: "status" }, `${s.finish.file}, line ${s.finish.line}`), h("p", { style: "margin-bottom:18px" }, s.finish.cause), pathView(s)] : h("pre", { class: "wrapit", tabindex: 0 }, st.result);
+    default: return h("pre", { class: "wrapit", tabindex: 0 }, st.result);
+  }
+}
+
+const brief = st => {
+  const a = st.args || {};
+  return { why: a.signal ? `${a.signal}${a.cycle != null ? ` @${a.cycle}` : ""}` : "the wrong value", values: [].concat(a.signals || []).join(" "), search: a.pattern, read: a.start != null ? `${a.start}${a.end != null ? `\u2013${a.end}` : ""}` : "",
+    edit: st.tool === "edit" ? firstChange(st) : "", finish: a.line != null ? `line ${a.line}` : "" }[st.tool] ?? "";
+};
+
+// ---------------------------------------------------------------- the page
+let s = null, pos = 0, timer = null, playing = false;
+const last = () => s.frames.length - 1;
+
+function card() {
+  const f = s.frames[pos], c = s.case, box = $("#card");
+  redraw = null;
+  watch.disconnect();
+  const marks = n => h("div", { class: "marks", "aria-hidden": "true" }, Array.from({ length: c.long_n }, (_, i) => h("i", { class: n == null ? "" : i < n ? "on" : "off" })));
+  const say = t => h("p", { class: "say" }, t), before = h("p", { class: "small" }, "Before the agent starts");
+  let kids;
+  if (f.kind === "long") kids = [before, say(`A random test program of ${num(c.long_n)} instructions does not give the result that the reference model gives.`), marks(),
+    h("p", { class: "muted" }, "Any of these instructions, or a combination of them, could be the one that exposes the bug.")];
+  else if (f.kind === "short") kids = [before, say(`${s.short_n === 1 ? "One instruction is" : `${s.short_n} instructions are`} enough to show the same bug${c.shrink_seconds != null ? `, found in ${c.shrink_seconds} s` : ""}.`), marks(s.short_n),
+    h("p", { class: "muted" }, s.sawShort ? "The harness removes instructions for as long as the program still fails. The agent gets the short program." : "The harness can shrink the program, but the agent in this session was given only the long one.")];
+  else if (f.kind === "start") {
+    const t = s.trend[0], d = (s.tests[0] || {}).d;
+    kids = [before, say(t ? `${num(t.n)} of ${num(t.total)} random ${t.what} fail.` : "Random tests fail."),
+      h("p", { class: "muted" }, "The agent gets one failing test at a time", d && d.from ? `, shortened automatically (the first one from ${s.kind === "npu" ? "size " : ""}${num(d.from)} to ${s.kind === "npu" ? num(d.size) : many(d.size, "instruction")})` : "",
+        ". The same failure can hide others, so a correct fix does not always change the number.")];
+  } else if (f.kind === "step") {
+    const st = s.steps[f.i], a = Object.entries(st.args || {}).filter(([k, v]) => v != null && !(st.tool === "edit" && k !== "line") && !(st.tool === "finish" && k === "cause"));
+    kids = [h("p", { class: "small" }, `Step ${f.i + 1} of ${s.steps.length}, at ${clock(st.t || 0)}`), say(st.say || `(No reason given.) The agent calls ${st.tool}.`),
+      h("div", { class: "call" }, h("b", null, st.tool), a.map(([k, v]) => h("span", { class: "mono" }, h("span", { class: "muted" }, k + " "), typeof v === "string" ? v : JSON.stringify(v).replace(/^\[|\]$|"/g, "").replace(/,/g, ", "))), h("span", { class: "small" }, TOOL[st.tool] || "")),
+      output(s, st, f.i)];
+  } else kids = [h("p", { class: "small" }, "After the agent has finished"), say(s.verdict.text),
+    s.multi ? fixes() : s.finish && [h("p", { style: "margin-bottom:18px" }, h("b", null, `${s.finish.file}, line ${s.finish.line}: `), s.finish.cause), pathView(s)]];
+  box.replaceChildren(...kids.flat(9).filter(Boolean));
+  if (redraw) redraw();
+}
+
+/** All edits between two test runs, with what they did to the number of failing tests. */
+function fixes() {
+  const rows = [];
+  let open = [], n = s.trend.length ? s.trend[0].n : null;
+  s.steps.forEach((st, i) => {
+    if (st.tool === "edit" && !st.bad) open.push(i);
+    if (st.tool === "test" && open.length) { rows.push({ edits: open, from: n, to: st.count ? st.count.n : null, bad: !st.count }); open = []; }
+    if (st.count) n = st.count.n;
+  });
+  if (open.length) rows.push({ edits: open, from: n, to: null });
+  if (!rows.length) return h("p", { class: "muted" }, "The agent made no edit.");
+  return [h("h2", null, "Every edit and the number of failing tests after it"), h("ol", { class: "fixes" }, rows.map(r => h("li", null,
+    h("div", null, r.to == null ? h("span", { class: "muted" }, r.bad ? "no result" : "not tested") : [h("b", null, `${num(r.from)} \u2192 ${num(r.to)}`), h("p", { class: "small" }, r.to === r.from ? "no change" : r.to === 0 ? "all pass" : "still fail")]),
+    h("div", null, r.edits.map(i => { const st = s.steps[i]; return h("div", null, h("button", { type: "button", class: "small", onclick: () => { stop(); go(i + s.base); } }, `Step ${i + 1}, line ${st.line ?? "?"}`), h("p", null, st.say), h("div", { class: "code" }, firstChange(st))); })))))];
+}
+const firstChange = st => { const a = new Set(String(st.args.old ?? "").split("\n").map(l => l.trim())), n = String(st.args.new ?? "").split("\n").map(l => l.trim()).filter(Boolean); return n.find(l => !a.has(l)) || "(lines removed)"; };
+
+/** Number of failing tests over the real time of the session, up to the current step. */
+function trend() {
+  const box = $("#trend"), T = s.trend;
+  $("#stages").hidden = s.multi;
+  box.hidden = !s.multi;
+  if (!s.multi) return;
+  if (!T.length) return box.replaceChildren(h("p", { class: "muted" }, "No test results were recorded."));
+  const i = pos - s.base, end = pos === last(), past = T.filter(p => p.i <= i), cur = past[past.length - 1], total = T[0].total;
+  const span = Math.max(1, s.usage.seconds || 0, ...s.steps.map(x => x.t || 0)), now = end ? span : i >= 0 ? s.steps[i].t || 0 : 0;
+  const plot = h("div", { class: "plot" }), tip = h("div", { class: "tip", hidden: "" });
+  box.replaceChildren(h("div", null, h("p", { class: "big" }, num(cur.n), h("small", null, ` of ${num(total)}`)), h("p", { class: "muted" }, cur.n ? `random ${cur.what} fail` : `random ${cur.what} fail: all pass`), h("p", { class: "small" }, "Blue ticks are edits.")), plot);
+  const W = Math.max(200, plot.clientWidth), H = 128, L = 30, R = W - 14, top = 20, base = H - 24, X = t => L + (R - L) * t / span, Y = n => base - (base - top) * n / total;
+  let d = `M${X(0)} ${Y(T[0].n)}`;
+  for (const p of past.slice(1)) d += `H${X(p.t)}V${Y(p.n)}`;
+  d += `H${X(now)}`;
+  const tick = [30, 60, 120, 300, 600, 1200, 3600].find(x => span / x <= Math.max(3, W / 110)) || 7200, labels = [], ticks = [];
+  for (let t = 0; t <= span; t += tick) ticks.push(S("text", { x: X(t), y: H - 6, "text-anchor": t ? "middle" : "start" }, t % 60 ? clock(t) : `${t / 60} min`));
+  let lx = -99, ln = null;
+  for (const p of past) { const x = X(p.t); if (p.n !== ln && x - lx > 26) { labels.push(S("text", { class: "lab", x: x + (p.i < 0 ? 2 : 6), y: Y(p.n) - 6 }, num(p.n))); lx = x; ln = p.n; } }
+  plot.append(S("svg", { role: "img", "aria-label": `Failing tests over time: ${past.map(p => `${p.n} at ${clock(p.t)}`).join(", ")}` },
+    S("line", { class: "axis", x1: L, x2: R, y1: Y(0), y2: Y(0) }), S("line", { class: "axis", x1: L, x2: R, y1: Y(total), y2: Y(total) }),
+    S("text", { x: L - 6, y: Y(0) + 4, "text-anchor": "end" }, 0), S("text", { x: L - 6, y: Y(total) + 4, "text-anchor": "end" }, total), ticks,
+    S("path", { class: "wash", d: `${d}V${Y(0)}H${X(0)}Z` }), S("path", { class: "fail", d }),
+    s.edits.filter(e => e <= i || end).map(e => S("line", { class: "edit", x1: X(s.steps[e].t || 0), x2: X(s.steps[e].t || 0), y1: base - 5, y2: base + 5 })),
+    !end && S("line", { class: "now", x1: X(now), x2: X(now), y1: top - 6, y2: base }),
+    past.filter(p => p.i >= 0).map(p => S("circle", { class: "run" + (p.n ? "" : " zero"), cx: X(p.t), cy: Y(p.n), r: 5 })), labels), tip);
+  const near = e => { const t = (e.clientX - plot.getBoundingClientRect().left - L) / (R - L) * span; let b = 0; s.steps.forEach((x, k) => { if (Math.abs((x.t || 0) - t) < Math.abs((s.steps[b].t || 0) - t)) b = k; }); return b; };
+  plot.onclick = e => { stop(); go(near(e) + s.base); };
+  plot.onpointermove = e => { const k = near(e), st = s.steps[k]; tip.hidden = false; tip.textContent = `${clock(st.t || 0)}, step ${k + 1}: ${st.tool}${st.count && st.tool === "test" && k <= Math.max(i, end ? 1e9 : -1) ? `, ${num(st.count.n)} of ${num(st.count.total)} fail` : ""}`; tip.style.left = `${Math.min(X(st.t || 0), W - tip.offsetWidth)}px`; };
+  plot.onpointerleave = () => { tip.hidden = true; };
+}
+
+function stages() {
+  if (s.multi) return;
+  const c = s.case, end = last(), fin = s.finishAt >= 0 ? s.finishAt + s.base : end - 1, at = [0, 1, fin, end];
+  const working = pos > 1 && pos < fin, ended = pos >= fin, v = s.verdict, told = s.grade && pos === end, p = s.grade && s.grade.proof;
+  const third = working ? "Finding the root cause" : !ended ? "Root cause found" : !s.finish ? "No root cause" : !told || s.foundLine ? "Root cause found" : v.tone === "no" ? "Wrong root cause" : "Fixed at another line";
+  const info = [
+    ["Failing test", many(c.long_n, "instruction"), "done"],
+    [s.sawShort ? "Shrunk" : "Not shrunk", pos < 1 ? "" : s.sawShort ? many(s.short_n, "instruction") : "agent got the long one", "done"],
+    [third, ended ? s.finish ? `line ${s.finish.line}` : "agent gave no answer" : working ? `step ${pos - 1} of ${s.steps.length}` : "", /^(No|Wrong)/.test(third) ? "fail" : /^Fixed/.test(third) ? "alt" : "done"],
+    [pos === end ? v.title : "Proven fix", pos !== end || !p ? "" : v.tone === "ok" ? p.how === "same text" ? "original text restored" : `${num(p.points)} points` : v.tone === "alt" ? "a different circuit" : "", { ok: "done", alt: "alt", no: "fail" }[v.tone] || "now"]];
+  $("#stages").replaceChildren(...info.map(([t, sub, cls], i) => h("li", { class: pos >= at[i] ? cls : i === 2 && working ? "now" : "" }, h("button", { type: "button", onclick: () => { stop(); go(at[i]); }, "aria-current": pos >= at[i] && (i === 3 || pos < at[i + 1]) ? "step" : null }, h("b", null, t), h("span", null, sub || "\u00a0")))));
+}
+
+const compare = d => { const [w, g] = pair(d.want, d.got); return h("dl", { class: "cmp" }, h("dt", null, "Wanted"), h("dd", null, w), h("dt", null, "Got"), h("dd", null, g)); };
+const listing = (lines, insn) => h("ol", { class: "listing" }, lines.map(l => h("li", { class: insn && l.trim() === String(insn).trim() ? "hit" : "" }, l.trim())));
+
+function program() {
+  const c = s.case, box = $("#prog");
+  if (s.multi) return box.replaceChildren(...currentTest().flat(9).filter(Boolean));
+  const d = s.diff, W = [h("h2", null, "Failing program")];
+  if (pos === 0) W.push(h("p", { class: "count" }, many(c.long_n, "instruction")), h("p", { class: "small" }, "The first wrong result is shown after shrinking."));
+  else {
+    if (s.sawShort) W.push(h("p", { class: "count" }, `${num(c.long_n)} \u2192 ${many(s.short_n, "instruction")}`), listing(c.short, d.insn));
+    else W.push(h("p", { class: "count" }, many(c.long_n, "instruction")), listing([String(d.insn)], d.insn));
+    W.push(h("p", { class: "small" }, `First difference: ${FIELD[d.field] || d.field}, cycle ${d.cycle}`), compare(d), d.executed && h("p", { class: "small" }, `The CPU ran ${d.executed}.`));
+  }
+  box.replaceChildren(...W.filter(Boolean));
+}
+
+/** Several bugs: the failing test that the agent is working on at this moment. */
+function currentTest() {
+  const i = pos - s.base, k = s.tests.filter(t => t.at <= i).length - 1, t = s.tests[k], out = [h("h2", null, "Current failing test")];
+  if (!t) return [...out, h("p", { class: "muted" }, "Not recorded.")];
+  if (!t.d) return [...out, h("p", { class: "count goodtext" }, "None, all pass")];
+  const d = t.d, unit = "instruction";
+  if (s.kind === "npu" && d.from) out.push(h("p", { class: "count" }, `Size ${num(d.from)} \u2192 ${num(d.size)}`), h("p", { class: "small" }, "Size: jobs plus non-zero matrix values"));
+  else out.push(h("p", { class: "count" }, d.from ? `${num(d.from)} \u2192 ${many(d.size, unit)}` : d.size ? many(d.size, unit) : `Test ${k + 1}`));
+  if (d.lines) out.push(d.lines.length > 12 ? h("pre", { class: "test", tabindex: 0 }, d.lines.join("\n")) : listing(d.lines, d.insn));
+  else if (d.body) {
+    const [head, ...rest] = d.body.split("\n"), short = rest.length <= 14 && s.kind === "gpu";
+    if (s.kind === "gpu") out.push(h("p", { class: "small" }, head.replace(/ \(.*$/, "")));
+    out.push(short ? listing(rest, d.insn) : h("pre", { class: "test", tabindex: 0 }, s.kind === "gpu" ? rest.join("\n") : d.body));
+  }
+  out.push(h("p", { class: "small" }, `First difference: ${FIELD[d.field] || d.field}${d.where ? `, ${d.where}` : ""}, cycle ${d.cycle}`), compare(d), d.executed && h("p", { class: "small" }, `The CPU ran ${d.executed}.`));
+  return out;
+}
+
+/** Both values at the same width, with the digits that differ marked. */
+function pair(want, got) {
+  const hex = /^0x[0-9a-f]+$/i;
+  if (!hex.test(want) || !(hex.test(got) || /^x+$/i.test(got))) return [String(want), h("mark", null, String(got))];
+  const n = Math.max(want.length, hex.test(got) ? got.length : got.length + 2) - 2, a = want.slice(2).padStart(n, "0"), x = !hex.test(got), b = x ? got.padStart(n, "x") : got.slice(2).padStart(n, "0");
+  return ["0x" + a, h("span", null, x ? "" : "0x", [...b].map((ch, i) => ch === a[i] ? ch : h("mark", null, ch)))];
+}
+
+function list() {
+  $("#steps ol").replaceChildren(...s.steps.map((st, i) => h("li", null, h("button", { type: "button", onclick: () => { stop(); go(i + s.base); } },
+    h("span", { class: "n" }, i + 1), h("span", { class: "t" }, st.tool), h("span", { class: "a" }, brief(st)), h("span", { class: "c" }, clock(st.t || 0))))));
+}
+function mark() {
+  const ol = $("#steps ol");
+  [...ol.children].forEach((li, i) => {
+    const b = li.firstChild, st = s.steps[i], seen = pos >= i + s.base;
+    b.classList.toggle("seen", seen);
+    pos === i + s.base ? b.setAttribute("aria-current", "step") : b.removeAttribute("aria-current");
+    if (pos === i + s.base) { const y = li.offsetTop - ol.offsetTop; if (y < ol.scrollTop || y > ol.scrollTop + ol.clientHeight - 40) ol.scrollTop = y - ol.clientHeight / 2; }
+    if (st.tool === "test" || st.bad) {
+      const a = b.children[2];
+      a.textContent = !seen ? brief(st) : st.bad ? "error" : st.pass ? "all pass" : st.count ? `${st.count.n} of ${st.count.total} fail` : "still failing";
+      a.className = "a" + (seen ? st.pass ? " goodtext" : " badtext" : "");
+    }
+  });
+}
+
+function editsSoFar(upTo) {
+  const done = s.edits.filter(e => e <= upTo);
+  return h("div", null, h("h2", null, done.length ? `Edits so far: ${done.length}` : "Edits"), done.length ? h("ol", { class: "edits" }, done.slice().reverse().map(e => h("li", null,
+    h("p", { class: "small" + (e === upTo ? " last" : "") }, `Step ${e + 1}, line ${s.steps[e].line ?? "?"}`), swap(s.steps[e].args.old, s.steps[e].args.new)))) : h("p", { class: "muted" }, "No change to the source yet."));
+}
+
+function side() {
+  const end = pos === last(), i = pos - s.base, tried = s.edits.filter(e => e <= i).length, box = $("#side"), g = s.grade, u = s.usage, v = s.verdict;
+  const target = s.kind === "gpu" || s.kind === "npu", tests = target ? "tests" : "programs";
+  if (!end) {
+    const patch = s.multi ? editsSoFar(i) : h("div", null, h("h2", null, "Fix"), tried && tried === s.edits.length && s.patch ? diffView(s.patch) : h("p", { class: "muted" }, tried ? `${many(tried, "edit")} tried so far.` : "No change to the source yet."));
+    const note = h("div", null, h("h2", null, "Verdict"), h("p", { class: "muted" }, `Checked after the agent has finished: ${tests} it never saw${s.kind === "gpu" ? "." : ", then a formal proof against the original design."}`));
+    return box.replaceChildren(patch, note);
+  }
+  const facts = [], fact = (k, ...x) => facts.push(h("dt", null, k), h("dd", null, ...x)), same = g && (g.same_text || g.proof && g.proof.how === "same text");
+  if (s.kind === "gpu") fact("Design", "Published design, no injected bugs");
+  if (g) {
+    const H = g.hidden, ran = H && (H.run ?? H.total), p = g.proof;
+    if (g.bugs_fixed) fact("Planted bugs", `${g.bugs_fixed.length} of ${s.bug.split("+").length} fixed`, h("ul", { class: "names" }, s.bug.split("+").map(b => h("li", { class: g.bugs_fixed.includes(b) ? "yes" : "" }, `${g.bugs_fixed.includes(b) ? "\u2713" : "\u2715"} ${b}`))));
+    else if (s.kind === "npu") fact("Planted bugs", h("ul", { class: "names" }, s.bug.split("+").map(b => h("li", { class: "plain" }, b))));
+    if (same) fact("Source text", "The same as the original, apart from spaces. No further test or proof is needed.");
+    else {
+      if (g.compiled && H) fact(`Hidden ${tests}`, H.passed === H.total ? `${num(H.passed + (g.more ? g.more.passed : 0))} of ${num(H.total + (g.more ? g.more.total : 0))} passed` : h("span", { class: "badtext" }, `${num(ran - H.passed)} of ${num(ran)} failed${ran < H.total ? `; stopped early, ${num(H.total)} were planned` : ""}`),
+        g.failures && Object.keys(g.failures).length > 0 && h("p", { class: "small" }, Object.entries(g.failures).map(([k, n]) => `${FIELD[k] || k}: ${n}`).join(", ")));
+      if (p) fact("Formal proof", p.proven ? [`${num(p.points)} points proven equal`, h("p", { class: "small" }, "A point is one signal bit compared with the original for every possible input, not only for the tests that ran.")]
+        : [`${num(p.points)} points compared; different from the original, or not provable, in:`, h("ul", { class: "names" }, (p.unproven || []).map(n => h("li", { class: "plain" }, n)))]);
+      else if (g.compiled) fact("Formal proof", s.kind === "gpu" ? "Not possible, there is no correct original" : v.tone === "no" ? "Not run, tests already fail" : "Not run");
+    }
+    if (s.finish && g.line_error != null) fact("Reported line", g.line_error === 0 ? "exactly the planted bug" : `${many(g.line_error, "line")} from the planted bug`);
+  }
+  if (u.seconds != null) fact("Agent time", time(u.seconds));
+  if (u.input_tokens != null) fact("Tokens", `${num(u.input_tokens)} read, ${num(u.output_tokens)} written`);
+  if (s.model || u.model) fact("Model", u.model || s.model);
+  if (s.group) fact("Tools given", GROUP[s.group] || s.group);
+  if (s.names === "hidden") fact("Signal names", "Replaced by meaningless ones such as n070, so the agent cannot rely on what it remembers about this CPU");
+  box.replaceChildren(h("div", { class: "verdict " + v.tone }, h("p", { class: "big" }, v.title), h("dl", { class: "facts" }, facts)),
+    h("div", null, h("h2", null, s.multi ? "All changes together" : "Fix"), s.patch ? diffView(s.patch) : h("p", { class: "muted" }, "The source was not changed.")));
+}
+
+function go(p, keep) {
+  pos = Math.max(0, Math.min(last(), p));
+  card(); stages(); trend(); program(); mark(); side();
+  const f = s.frames[pos], end = s.usage.seconds, now = f.kind === "step" ? s.steps[f.i].t || 0 : f.kind === "grade" ? end ?? Math.max(0, ...s.steps.map(x => x.t || 0)) : 0;
+  $("#seek").value = pos;
+  $("#seek").setAttribute("aria-valuetext", f.kind === "step" ? `step ${f.i + 1} of ${s.steps.length}, ${s.steps[f.i].tool}` : { long: "failing test", short: "shrunk program", start: "before the agent starts", grade: "verdict" }[f.kind]);
+  $("#clock").textContent = clock(now) + (end != null ? ` / ${clock(end)}` : "");
+  $("#prev").disabled = pos === 0;
+  $("#next").disabled = pos === last();
+  try { history.replaceState(null, "", `#case=${encodeURIComponent(s.id)}&step=${pos === last() ? "end" : pos}`); } catch (e) { /* not allowed inside some frames */ }
+  if (playing && !keep) wait();
+  label();
+}
+const label = () => { document.body.classList.toggle("playing", playing); $("#play").textContent = playing ? "Pause" : pos === last() ? "Replay" : "Play"; };
+/** The next frame for the player: all of them, or only traces, edits, tests and the end. */
+function following() {
+  let p = pos + 1;
+  if ($("#key").checked) while (p < last() && s.frames[p].kind === "step" && !["why", "edit", "test", "finish"].includes(s.steps[s.frames[p].i].tool)) p++;
+  return p;
+}
+function wait() {
+  clearTimeout(timer);
+  if (pos === last()) return stop();
+  const f = s.frames[pos], st = f.kind === "step" ? s.steps[f.i] : null;
+  const ms = Math.min(9000, 2600 + 30 * (st ? (st.say || "").length : 60) + (st && st.nodes ? 350 * Math.min(8, st.nodes.length) : 0) + (!s.multi && f.i === s.finishAt ? 2500 : 0));
+  timer = setTimeout(() => go(following()), ms / +$("#speed").value);
+}
+function stop() { playing = false; clearTimeout(timer); $("#card").setAttribute("aria-live", "polite"); label(); }
+function play() {
+  if (playing) return stop();
+  playing = true;
+  document.body.classList.add("playing");
+  $("#card").setAttribute("aria-live", "off");
+  pos === last() ? go(0) : (label(), wait());
+}
+function choose(i, p) {
+  playing = false;
+  clearTimeout(timer);
+  s = prepare(DATA[i]);
+  const k = KIND[s.kind];
+  $("h1").textContent = k.h1;
+  $("#story").textContent = k.p;
+  $("#foot").textContent = `${k.foot} Everything shown here comes from the recorded session files. The replay speed is chosen for reading; the times next to the steps are the real ones.`;
+  $("#pick").value = i;
+  $("#seek").max = last();
+  $("#key").checked = s.steps.length > 20;
+  $("#steps ol").scrollTop = 0;
+  list();
+  go(p);
+}
+
+function picker() {
+  const name = d => d.kind === "cpu1" ? d.bug : d.id.split("_")[0] + (d.kind === "gpu" ? "" : ` ${d.kind === "npu" ? d.id.split("_")[1] || "" : ""}`).trimEnd(), names = DATA.map(name);
+  for (const [k, { group }] of Object.entries(KIND)) {
+    const opts = DATA.map((d, i) => {
+      const twin = names.filter(n => n === names[i]).length > 1, run = d.id.match(/_(\d+)$/), more = [d.multi && d.kind !== "gpu" && `${d.bug.split("+").length} bugs`, twin && `tools ${d.group}`, twin && run && `run ${run[1]}`].filter(Boolean).join(", ");
+      return d.kind === k && h("option", { value: i }, `${names[i]}${more ? ` (${more})` : ""}: ${d.verdict.short}`);
+    }).filter(Boolean);
+    if (opts.length) $("#pick").append(h("optgroup", { label: group }, opts));
+  }
+}
+
+function start() {
+  if (!Array.isArray(DATA) || !DATA.length) { $("#card").textContent = "This is the page template. Run make_replay.py to put recorded sessions into it."; $("#play").disabled = $("#prev").disabled = $("#next").disabled = true; return; }
+  DATA.forEach(prepare);
+  picker();
+  $("#pick").onchange = e => choose(+e.target.value, 0);
+  $("#play").onclick = play;
+  $("#prev").onclick = () => { stop(); go(pos - 1); };
+  $("#next").onclick = () => { stop(); go(pos + 1); };
+  $("#seek").oninput = e => { stop(); go(+e.target.value); };
+  let width = 0;
+  new ResizeObserver(e => { const w = e[0].contentRect.width; if (width && w !== width) trend(); width = w; }).observe($("main"));
+  $("#speed").onchange = () => playing && wait();
+  document.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.target.closest("input, select, [tabindex]")) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); stop(); go(pos + (e.key === "ArrowRight" ? 1 : -1)); }
+    else if (e.key === " " && !e.target.closest("button, summary, a")) { e.preventDefault(); play(); }
+  });
+  const from = () => {
+    const q = new URLSearchParams(location.hash.slice(1)), named = DATA.findIndex(d => d.id === q.get("case")), i = Math.max(0, named < 0 ? DATA.findIndex(d => d.verdict.tone === "ok" && d.path) : named), n = DATA[i].frames.length - 1;
+    choose(i, q.get("step") === "end" ? n : parseInt(q.get("step"), 10) || 0);
+    if (q.get("play")) play();
+  };
+  window.addEventListener("hashchange", from);
+  from();
+}
+
+/** Only with app.py: start a session and show its log while the agent works. */
+async function live() {
+  $("#live").hidden = false;
+  const get = async url => {
+    for (let k = 0; ; k++) {
+      try { return await (await fetch(url, { signal: AbortSignal.timeout(4000) })).json(); }
+      catch (e) { if (k === 7) throw e; await new Promise(r => setTimeout(r, 400 + 300 * k)); }
+    }
+  };
+  const opts = await get("/api/options"), msg = (t, bad) => { $("#livemsg").textContent = t; $("#livemsg").className = bad ? "bad" : ""; };
+  const chosen = () => [...document.querySelectorAll("#buglist input:checked")].map(e => e.value);
+  const count = () => { const n = chosen().length; $("#bugsum").textContent = n ? `${many(n, "bug")} planted` : "Plant bugs"; for (const e of document.querySelectorAll("#buglist input")) e.disabled = !e.checked && n >= 4; };
+  const fill = () => {
+    const d = $("#design").value, start = { cpu: ["branch-flush", "lh-unsigned"], npu: ["skew-column-5", "settle-short", "relu-zero"] }[d] || [];
+    $("#bugbox").hidden = d === "gpu";
+    $("#buglist").replaceChildren(...opts[d].map(b => h("label", null, h("input", { type: "checkbox", value: b.id, checked: start.includes(b.id) }), h("span", null, h("b", null, b.unit), `: ${b.cause}`))));
+    $("#buglist").onchange = count;
+    count();
+  };
+  $("#design").onchange = fill;
+  fill();
+  let old = "", timer2 = null;
+  const show = (x, running) => {
+    const text = JSON.stringify(x) + running;
+    if (text === old) return;
+    old = text;
+    const i = DATA.findIndex(d => d.id === x.id), at = i < 0 ? DATA.push(x) - 1 : i;
+    DATA[at] = x;
+    prepare(x);
+    $("#pick").replaceChildren();
+    picker();
+    choose(at, running ? Math.max(0, x.frames.length - 2) : 1e9);                          // while it runs: the newest step, then the verdict
+  };
+  const poll = async () => {
+    try {
+      const r = await get("/api/live");
+      if (r.session) show(r.session, r.running);
+      $("#go").disabled = r.running;
+      if (r.error) msg(r.error, true);
+      else if (r.running) msg(!r.session ? "Looking for a failing test and shrinking it ..." : r.session.finish ? "Checking the fix: hidden tests and proof ..." : "The agent is working ...");
+      else if (r.id) msg("Finished. Press Replay to see it again.");
+      timer2 = r.running ? setTimeout(poll, 1000) : null;
+    } catch (e) { msg("The server does not answer.", true); $("#go").disabled = false; }
+  };
+  $("#live").onsubmit = async e => {
+    e.preventDefault();
+    $("#bugbox").open = false;
+    const r = await (await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ design: $("#design").value, bugs: chosen() }) })).json();
+    if (r.error) return msg(r.error, true);
+    old = "";
+    clearTimeout(timer2);
+    poll();
+  };
+  poll();
+}
+if (LIVE) live();
+
+const root = document.documentElement, dark = () => (root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+const themeLabel = () => { $("#theme").textContent = dark() ? "Light theme" : "Dark theme"; };
+try { const t = localStorage.getItem("theme"); if (t === "dark" || t === "light") root.dataset.theme = t; } catch (e) { /* storage can be blocked */ }
+$("#theme").onclick = () => { root.dataset.theme = dark() ? "light" : "dark"; themeLabel(); try { localStorage.setItem("theme", root.dataset.theme); } catch (e) { /* the choice lasts until reload */ } };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeLabel);
+themeLabel();
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.env
+# runs of the agent
+rtlsleuth/sessions/
+rtlsleuth/sessions_targets/
+rtlsleuth/sessions_cirfix/
+rtlsleuth/reports/
+rtlsleuth/results/
+rtlsleuth/web/replay.html
+# tiny-gpu has no licence: downloaded, never committed
+rtlsleuth/third_party/tiny-gpu/*.sv

@@ -1,0 +1,541 @@
+{
+ "four_bugs_per_cpu": {
+  "all": {
+   "groups": {
+    "B": {
+     "sessions": 86,
+     "repaired": 69,
+     "proven": 52,
+     "bugs_fixed": 301,
+     "mean_cost_usd": 0.1051,
+     "mean_input_tokens": 1959332,
+     "mean_seconds_server": 287
+    },
+    "C": {
+     "sessions": 48,
+     "repaired": 35,
+     "proven": 22,
+     "bugs_fixed": 155,
+     "mean_cost_usd": 0.0557,
+     "mean_input_tokens": 1416699,
+     "mean_seconds_server": 294
+    },
+    "D": {
+     "sessions": 86,
+     "repaired": 80,
+     "proven": 59,
+     "bugs_fixed": 327,
+     "mean_cost_usd": 0.0295,
+     "mean_input_tokens": 975917,
+     "mean_seconds_server": 187
+    },
+    "F": {
+     "sessions": 38,
+     "repaired": 35,
+     "proven": 32,
+     "bugs_fixed": 147,
+     "mean_cost_usd": 0.0326,
+     "mean_input_tokens": 967559,
+     "mean_seconds_server": 148
+    }
+   },
+   "B->D": {
+    "cpus": 43,
+    "fixed_difference": [
+     0.128,
+     0.035,
+     0.233
+    ],
+    "token_ratio": [
+     0.55,
+     0.48,
+     0.62
+    ],
+    "cost_ratio_per_cpu": [
+     0.44,
+     0.35,
+     0.54
+    ]
+   }
+  },
+  "first_set": {
+   "groups": {
+    "B": {
+     "sessions": 48,
+     "repaired": 34,
+     "proven": 20,
+     "bugs_fixed": 157,
+     "mean_cost_usd": 0.1396,
+     "mean_input_tokens": 2415883,
+     "mean_seconds_server": 365
+    },
+    "C": {
+     "sessions": 48,
+     "repaired": 35,
+     "proven": 22,
+     "bugs_fixed": 155,
+     "mean_cost_usd": 0.0557,
+     "mean_input_tokens": 1416699,
+     "mean_seconds_server": 294
+    },
+    "D": {
+     "sessions": 48,
+     "repaired": 43,
+     "proven": 25,
+     "bugs_fixed": 176,
+     "mean_cost_usd": 0.035,
+     "mean_input_tokens": 1157201,
+     "mean_seconds_server": 245
+    }
+   },
+   "B->C": {
+    "cpus": 24,
+    "fixed_difference": [
+     0.021,
+     -0.083,
+     0.146
+    ],
+    "token_ratio": [
+     0.62,
+     0.53,
+     0.71
+    ],
+    "cost_ratio_per_cpu": [
+     0.51,
+     0.4,
+     0.67
+    ]
+   },
+   "C->D": {
+    "cpus": 24,
+    "fixed_difference": [
+     0.167,
+     0.021,
+     0.333
+    ],
+    "token_ratio": [
+     0.85,
+     0.72,
+     1.01
+    ],
+    "cost_ratio_per_cpu": [
+     0.76,
+     0.62,
+     0.92
+    ]
+   },
+   "B->D": {
+    "cpus": 24,
+    "fixed_difference": [
+     0.188,
+     0.042,
+     0.354
+    ],
+    "token_ratio": [
+     0.53,
+     0.45,
+     0.62
+    ],
+    "cost_ratio_per_cpu": [
+     0.39,
+     0.29,
+     0.53
+    ]
+   }
+  },
+  "clean_check": {
+   "groups": {
+    "B": {
+     "sessions": 38,
+     "repaired": 35,
+     "proven": 32,
+     "bugs_fixed": 144,
+     "mean_cost_usd": 0.0615,
+     "mean_input_tokens": 1382636,
+     "mean_seconds_server": 200
+    },
+    "D": {
+     "sessions": 38,
+     "repaired": 37,
+     "proven": 34,
+     "bugs_fixed": 151,
+     "mean_cost_usd": 0.0224,
+     "mean_input_tokens": 746928,
+     "mean_seconds_server": 121
+    },
+    "F": {
+     "sessions": 38,
+     "repaired": 35,
+     "proven": 32,
+     "bugs_fixed": 147,
+     "mean_cost_usd": 0.0326,
+     "mean_input_tokens": 967559,
+     "mean_seconds_server": 148
+    }
+   },
+   "B->F": {
+    "cpus": 19,
+    "fixed_difference": [
+     0.0,
+     -0.079,
+     0.079
+    ],
+    "token_ratio": [
+     0.69,
+     0.6,
+     0.8
+    ],
+    "cost_ratio_per_cpu": [
+     0.61,
+     0.5,
+     0.74
+    ]
+   },
+   "F->D": {
+    "cpus": 19,
+    "fixed_difference": [
+     0.053,
+     0.0,
+     0.132
+    ],
+    "token_ratio": [
+     0.83,
+     0.7,
+     0.96
+    ],
+    "cost_ratio_per_cpu": [
+     0.82,
+     0.65,
+     0.99
+    ]
+   },
+   "B->D": {
+    "cpus": 19,
+    "fixed_difference": [
+     0.053,
+     -0.053,
+     0.158
+    ],
+    "token_ratio": [
+     0.57,
+     0.47,
+     0.69
+    ],
+    "cost_ratio_per_cpu": [
+     0.5,
+     0.37,
+     0.66
+    ]
+   }
+  }
+ },
+ "one_bug_per_cpu": {
+  "claude-haiku-5-5/hidden, 1 bug per CPU": {
+   "A": {
+    "n": 72,
+    "part": {
+     "count": 64.0,
+     "mean": 0.889,
+     "low": 0.778,
+     "high": 0.986
+    },
+    "fixed": {
+     "count": 64,
+     "mean": 0.889,
+     "low": 0.778,
+     "high": 0.986
+    },
+    "proven": {
+     "count": 60,
+     "mean": 0.833,
+     "low": 0.681,
+     "high": 0.958
+    },
+    "line": {
+     "count": 62,
+     "mean": 0.861,
+     "low": 0.722,
+     "high": 0.986
+    },
+    "calls": 14.6944,
+    "tokens": 311270.3056,
+    "cost": 0.0126,
+    "seconds": 57
+   },
+   "B": {
+    "n": 72,
+    "part": {
+     "count": 69.0,
+     "mean": 0.958,
+     "low": 0.889,
+     "high": 1.0
+    },
+    "fixed": {
+     "count": 69,
+     "mean": 0.958,
+     "low": 0.889,
+     "high": 1.0
+    },
+    "proven": {
+     "count": 59,
+     "mean": 0.819,
+     "low": 0.667,
+     "high": 0.958
+    },
+    "line": {
+     "count": 60,
+     "mean": 0.833,
+     "low": 0.694,
+     "high": 0.958
+    },
+    "calls": 17.5833,
+    "tokens": 448302.3194,
+    "cost": 0.0227,
+    "seconds": 80
+   },
+   "C": {
+    "n": 72,
+    "part": {
+     "count": 66.0,
+     "mean": 0.917,
+     "low": 0.806,
+     "high": 1.0
+    },
+    "fixed": {
+     "count": 66,
+     "mean": 0.917,
+     "low": 0.806,
+     "high": 1.0
+    },
+    "proven": {
+     "count": 59,
+     "mean": 0.819,
+     "low": 0.667,
+     "high": 0.958
+    },
+    "line": {
+     "count": 62,
+     "mean": 0.861,
+     "low": 0.722,
+     "high": 0.972
+    },
+    "calls": 16.8472,
+    "tokens": 346713.875,
+    "cost": 0.0141,
+    "seconds": 60
+   },
+   "D": {
+    "n": 72,
+    "part": {
+     "count": 70.0,
+     "mean": 0.972,
+     "low": 0.931,
+     "high": 1.0
+    },
+    "fixed": {
+     "count": 70,
+     "mean": 0.972,
+     "low": 0.931,
+     "high": 1.0
+    },
+    "proven": {
+     "count": 61,
+     "mean": 0.847,
+     "low": 0.708,
+     "high": 0.958
+    },
+    "line": {
+     "count": 64,
+     "mean": 0.889,
+     "low": 0.764,
+     "high": 1.0
+    },
+    "calls": 13.7222,
+    "tokens": 234327.5556,
+    "cost": 0.0108,
+    "seconds": 55
+   },
+   "A->B": {
+    "bugs": [
+     0.06944444444444445,
+     0.0,
+     0.1527777777777778
+    ],
+    "fixed": [
+     0.06944444444444445,
+     0.0,
+     0.1527777777777778
+    ],
+    "proven": [
+     -0.013888888888888888,
+     -0.05555555555555555,
+     0.027777777777777776
+    ],
+    "tokens": [
+     1.232343185074628,
+     1.0379260041903868,
+     1.493453842477439
+    ],
+    "seconds": [
+     1.2056828448982186,
+     1.0351046761548932,
+     1.4398315546177491
+    ]
+   },
+   "B->C": {
+    "bugs": [
+     -0.041666666666666664,
+     -0.08333333333333333,
+     0.0
+    ],
+    "fixed": [
+     -0.041666666666666664,
+     -0.08333333333333333,
+     0.0
+    ],
+    "proven": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "tokens": [
+     0.7633001004158511,
+     0.658428400453544,
+     0.8864739939658672
+    ],
+    "seconds": [
+     0.8623867690247672,
+     0.7532901244719666,
+     0.994426127107202
+    ]
+   },
+   "C->D": {
+    "bugs": [
+     0.05555555555555556,
+     -0.01388888888888889,
+     0.15277777777777776
+    ],
+    "fixed": [
+     0.05555555555555556,
+     -0.01388888888888889,
+     0.15277777777777776
+    ],
+    "proven": [
+     0.02777777777777778,
+     -0.02777777777777778,
+     0.09722222222222222
+    ],
+    "tokens": [
+     0.8369388365313476,
+     0.6935718231383896,
+     1.0196194321047956
+    ],
+    "seconds": [
+     0.9474333191329634,
+     0.8247979306668186,
+     1.0866672361493837
+    ]
+   },
+   "A->D": {
+    "bugs": [
+     0.08333333333333333,
+     -4.625929269271485e-18,
+     0.19444444444444445
+    ],
+    "fixed": [
+     0.08333333333333333,
+     -4.625929269271485e-18,
+     0.19444444444444445
+    ],
+    "proven": [
+     0.01388888888888889,
+     -0.05555555555555556,
+     0.125
+    ],
+    "tokens": [
+     0.7872645723025301,
+     0.627663080679837,
+     0.9762558649266884
+    ],
+    "seconds": [
+     0.9851079416663931,
+     0.8305532663537551,
+     1.1567703132342784
+    ]
+   },
+   "B->D": {
+    "bugs": [
+     0.013888888888888888,
+     -0.02777777777777778,
+     0.06944444444444443
+    ],
+    "fixed": [
+     0.013888888888888888,
+     -0.02777777777777778,
+     0.06944444444444443
+    ],
+    "proven": [
+     0.02777777777777778,
+     -0.02777777777777778,
+     0.09722222222222222
+    ],
+    "tokens": [
+     0.6388354979663032,
+     0.5192671825157626,
+     0.7921558175081774
+    ],
+    "seconds": [
+     0.8170539589534874,
+     0.6892463564388508,
+     0.9638561036903707
+    ]
+   }
+  }
+ },
+ "gpu_npu_cirfix": {
+  "gpu/B": {
+   "n": 5,
+   "ok": 5,
+   "proven": 0,
+   "hidden": 300,
+   "calls": 18.6,
+   "tokens": 389335.8,
+   "cost": 0.01666067
+  },
+  "gpu/D": {
+   "n": 5,
+   "ok": 5,
+   "proven": 0,
+   "hidden": 300,
+   "calls": 28,
+   "tokens": 732490.8,
+   "cost": 0.024002756
+  },
+  "npu/B": {
+   "n": 18,
+   "ok": 18,
+   "proven": 12,
+   "hidden": 300,
+   "calls": 11.055555555555555,
+   "tokens": 157193.05555555556,
+   "cost": 0.011345156666666667
+  },
+  "npu/D": {
+   "n": 18,
+   "ok": 18,
+   "proven": 13,
+   "hidden": 300,
+   "calls": 13.833333333333334,
+   "tokens": 189388.33333333334,
+   "cost": 0.008166166111111112
+  },
+  "cirfix": {
+   "sessions": 64,
+   "bugs": 32,
+   "testbench": 62,
+   "proven": 50,
+   "repaired": 53,
+   "repaired_every_time": 25
+  }
+ }
+}

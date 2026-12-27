@@ -1,0 +1,182 @@
+[
+ {
+  "id": "slt-group",
+  "unit": "decoder",
+  "level": 3,
+  "cause": "blt is missing from the group that selects the signed comparison",
+  "line": 861,
+  "old": "is_slti_blt_slt <= |{instr_slti, instr_blt, instr_slt};",
+  "new": "is_slti_blt_slt <= |{instr_slti, instr_slt};"
+ },
+ {
+  "id": "or-as-xor",
+  "unit": "ALU",
+  "level": 1,
+  "cause": "or computes xor",
+  "line": 1277,
+  "old": "\t\t\t\talu_out = reg_op1 | reg_op2;",
+  "new": "\t\t\t\talu_out = reg_op1 ^ reg_op2;"
+ },
+ {
+  "id": "sub-swapped",
+  "unit": "ALU",
+  "level": 1,
+  "cause": "the operands of a subtraction are swapped",
+  "line": 1240,
+  "old": "\t\t\talu_add_sub = instr_sub ? reg_op1 - reg_op2 :",
+  "new": "\t\t\talu_add_sub = instr_sub ? reg_op2 - reg_op1 :"
+ },
+ {
+  "id": "srl-by-1",
+  "unit": "shifter",
+  "level": 2,
+  "cause": "the 1-bit step of a logical right shift copies the sign",
+  "line": 1847,
+  "old": "reg_op1 <= reg_op1 >> 1;",
+  "new": "reg_op1 <= $signed(reg_op1) >>> 1;"
+ },
+ {
+  "id": "shamt-register",
+  "unit": "control",
+  "level": 2,
+  "cause": "an immediate shift takes its amount from a register",
+  "line": 1709,
+  "old": "\t\t\t\t\t\treg_sh <= decoded_rs2;",
+  "new": "\t\t\t\t\t\treg_sh <= cpuregs_rs2;"
+ },
+ {
+  "id": "lb-unsigned",
+  "unit": "load/store",
+  "level": 1,
+  "cause": "lb does not sign-extend",
+  "line": 1905,
+  "old": "reg_out <= $signed(mem_rdata_word[7:0]);",
+  "new": "reg_out <= mem_rdata_word[7:0];"
+ },
+ {
+  "id": "half-upper",
+  "unit": "load/store",
+  "level": 1,
+  "cause": "a halfword load from address offset 2 takes the lower half",
+  "line": 414,
+  "old": "1'b1: mem_rdata_word = {16'b0, mem_rdata[31:16]};",
+  "new": "1'b1: mem_rdata_word = {16'b0, mem_rdata[15: 0]};"
+ },
+ {
+  "id": "sb-strobe",
+  "unit": "load/store",
+  "level": 1,
+  "cause": "the byte strobe ignores address bit 1",
+  "line": 419,
+  "old": "mem_la_wstrb = 4'b0001 << reg_op1[1:0];",
+  "new": "mem_la_wstrb = 4'b0001 << reg_op1[0];"
+ },
+ {
+  "id": "sh-data",
+  "unit": "load/store",
+  "level": 2,
+  "cause": "sh does not copy the halfword to the upper lanes",
+  "line": 410,
+  "old": "mem_la_wdata = {2{reg_op2[15:0]}};",
+  "new": "mem_la_wdata = reg_op2;"
+ },
+ {
+  "id": "imm-unsigned",
+  "unit": "decoder",
+  "level": 2,
+  "cause": "12-bit immediates are not sign-extended",
+  "line": 1126,
+  "old": "\t\t\t\t\tdecoded_imm <= $signed(mem_rdata_q[31:20]);",
+  "new": "\t\t\t\t\tdecoded_imm <= mem_rdata_q[31:20];"
+ },
+ {
+  "id": "jal-base",
+  "unit": "control",
+  "level": 3,
+  "cause": "jal adds its offset to the old pc register instead of the current pc",
+  "line": 1569,
+  "old": "reg_next_pc <= current_pc + decoded_imm_j;",
+  "new": "reg_next_pc <= reg_pc + decoded_imm_j;"
+ },
+ {
+  "id": "jalr-no-jump",
+  "unit": "control",
+  "level": 2,
+  "cause": "jalr does not set the branch flag",
+  "line": 1822,
+  "old": "\t\t\t\t\tlatched_branch <= instr_jalr;",
+  "new": "\t\t\t\t\tlatched_branch <= 0;"
+ },
+ {
+  "id": "mulhsu-rs2",
+  "unit": "multiplier",
+  "level": 3,
+  "cause": "mulhsu treats rs2 as signed",
+  "line": 2216,
+  "old": "instr_rs2_signed = |{instr_mulh};",
+  "new": "instr_rs2_signed = |{instr_mulh, instr_mulhsu};"
+ },
+ {
+  "id": "mulhu-group",
+  "unit": "multiplier",
+  "level": 3,
+  "cause": "mulhu is missing from the group that needs the upper half",
+  "line": 2214,
+  "old": "instr_any_mulh = |{instr_mulh, instr_mulhsu, instr_mulhu};",
+  "new": "instr_any_mulh = |{instr_mulh, instr_mulhsu};"
+ },
+ {
+  "id": "rem-negative-dividend",
+  "unit": "divider",
+  "level": 3,
+  "cause": "rem uses a negative dividend without taking its absolute value",
+  "line": 2474,
+  "old": "dividend <= (instr_div || instr_rem) && pcpi_rs1[31]",
+  "new": "dividend <= instr_div && pcpi_rs1[31]"
+ },
+ {
+  "id": "divu-signed",
+  "unit": "divider",
+  "level": 2,
+  "cause": "divu takes the absolute value of the divisor",
+  "line": 2475,
+  "old": "divisor <= ((instr_div || instr_rem) && pcpi_rs2[31]",
+  "new": "divisor <= ((instr_div || instr_rem || instr_divu) && pcpi_rs2[31]"
+ },
+ {
+  "id": "div-top-bit",
+  "unit": "divider",
+  "level": 3,
+  "cause": "the divider starts one bit too low",
+  "line": 2478,
+  "old": "quotient_msk <= 1 << 31;",
+  "new": "quotient_msk <= 1 << 30;"
+ },
+ {
+  "id": "lhu-size",
+  "unit": "load/store",
+  "level": 3,
+  "cause": "lhu does not set the access size",
+  "line": 1887,
+  "old": "\t\t\t\t\t\t\tinstr_lh || instr_lhu: mem_wordsize <= 1;",
+  "new": "\t\t\t\t\t\t\tinstr_lh: mem_wordsize <= 1;"
+ },
+ {
+  "id": "branch-target",
+  "unit": "control",
+  "level": 2,
+  "cause": "the branch target is computed from the next pc",
+  "line": 1806,
+  "old": "\t\t\t\treg_out <= reg_pc + decoded_imm;",
+  "new": "\t\t\t\treg_out <= reg_next_pc + decoded_imm;"
+ },
+ {
+  "id": "sra-group",
+  "unit": "decoder",
+  "level": 3,
+  "cause": "sra is missing from the group of shifts",
+  "line": 1113,
+  "old": "\t\t\t\tmem_rdata_q[14:12] == 3'b101 && mem_rdata_q[31:25] == 7'b0100000\n\t\t\t};\n\n\t\t\tis_lui_auipc_jal_jalr_addi_add_sub",
+  "new": "\t\t\t\t1'b0\n\t\t\t};\n\n\t\t\tis_lui_auipc_jal_jalr_addi_add_sub"
+ }
+]
