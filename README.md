@@ -1,6 +1,6 @@
 # RTLSleuth
 
-**An LLM agent that debugs chip designs: it shrinks a failing test, traces the wrong value back to the faulty line of Verilog, fixes it, and proves the fix. Verified repairs at 72% lower LLM cost.**
+**An LLM agent that debugs chip designs: it shrinks a failing test, traces the wrong value back to the faulty line of Verilog, fixes it, and has every fix verified. 93% repaired instead of 80%, at 72% lower LLM cost.**
 
 一個會自己替晶片設計除錯的 AI agent：把失敗的測試縮到最短、沿著波形追到出錯的那一行 Verilog、修好並驗證。和只能重跑測試的 agent 相比，修好率從 80% 提高到 93%，LLM 成本少 72%。
 
