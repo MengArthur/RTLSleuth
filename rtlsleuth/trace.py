@@ -65,11 +65,42 @@ def show(v):
     return hex(int(v, 2)) if len(v) > 1 else v
 
 
+def skipped(source):
+    """Line numbers that the preprocessor removes. A macro that may come from a tool or an include file is unknown: both branches count as used."""
+    known, stack, out, other = {}, [], set(), "`include" in source           # known: {macro: True (`define) or False (`undef)}
+    code = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m[0]), source, flags=re.S)
+
+    def value(m):
+        return known[m] if m in known else None if other or m in OUTSIDE else False
+    for i, l in enumerate(code.splitlines(), 1):
+        l = l.split("//")[0]
+        for w, m in re.findall(r"`(ifdef|ifndef|elsif|else|endif|define|undef)\b[ \t]*(\w*)", l):
+            if w in ("ifdef", "ifndef"):
+                v = value(m)
+                v = v if v is None or w == "ifdef" else not v
+                stack.append([v, v])                                         # [this branch is used, an earlier or this branch was used]
+            elif w == "elsif" and stack:
+                v, done = value(m), stack[-1][1]
+                stack[-1] = [False if done or v is False else None if done is None or v is None else True, True if done or v else None if done is None or v is None else False]
+            elif w == "else" and stack:
+                stack[-1] = [None if stack[-1][1] is None else not stack[-1][1], True]
+            elif w == "endif" and stack:
+                stack.pop()
+            elif w in ("define", "undef") and all(b[0] is not False for b in stack):
+                known[m] = None if any(b[0] is None for b in stack) else w == "define"
+        if any(b[0] is False for b in stack):
+            out.add(i)
+    return out
+
+
+OUTSIDE = {"RISCV_FORMAL", "FORMAL", "SYNTHESIS", "YOSYS", "__ICARUS__", "SIMULATION", "SIM"}
+
+
 class Trace:
     def __init__(self, net, vcd, source, split=False, drop=2):
         """split: follow single bit ranges of wide signals, e.g. one of many lanes packed into one vector (GPU, NPU)."""
         self.split = split
-        self.src = source.splitlines()
+        self.src, self.off = source.splitlines(), skipped(source)
         self.wave = read_vcd(vcd, drop)
         self.cells = net["cells"]
         self.drv, self.name, self.nets, self.alias = {}, {}, {}, defaultdict(set)
@@ -381,6 +412,7 @@ class Trace:
         pat = re.compile(rf"(?<![\w.])(?:{names})\s*(\[[^\]]*\])?\s*(<=|=)(?!=)")
         cand = [i + 1 for i, l in enumerate(self.src) if pat.search(l.split("//")[0]) and not re.match(r"\s*(if|for|while)\b[^;]*$", l)
                 and "`debug" not in l]
+        cand = [l for l in cand if l not in self.off] or cand         # not a line in an `ifdef branch that is not compiled
         if self.split and r.get("span"):                  # the always block or expression the value comes from: it is in the right module
             cand = [l for l in cand if r["span"][0] <= l <= r["span"][1]] or cand
         words = {self.part(n)[0].split(".")[-1] for n, _ in r["data"]}

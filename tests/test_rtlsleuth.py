@@ -198,3 +198,14 @@ def test_included_design_file_other_encoding_and_name(tmp_path):
     assert (tmp_path / "fixed" / "\u53cd\u76f8.v").read_bytes() == raw.replace(b"= -x", b"= ~x")
     assert (tmp_path / "fixed" / "top.v").read_bytes() == files[1]["text"].encode("utf-8")
     assert b"top.v" not in custom.patch(text, fixed, raw=True)
+
+
+def test_trace_ignores_lines_that_are_not_compiled():
+    import trace
+    text = "`define A\n`ifdef A\nx1\n`ifdef B\nx2\n`elsif A\nx3\n`else\nx4\n`endif\n`else\nx5\n`endif\n`ifndef B\nx6\n`else\nx7\n`endif\n// `ifdef B\nx8\n`ifdef SYNTHESIS\nx9\n`else\nx10\n`endif\n"
+    lines, off = text.splitlines(), trace.skipped(text)
+    assert [l for i, l in enumerate(lines, 1) if i in off and l[0] == "x"] == ["x2", "x4", "x5", "x7"]
+    assert not trace.skipped('`include "a.vh"\n`ifdef B\nx\n`endif\n')
+    cpu_text = cpu.GOLDEN.read_text(encoding="utf-8")
+    bad = [i for i, l in enumerate(cpu_text.splitlines(), 1) if "rvfi_rd_addr <=" in l and "^ 1" in l]
+    assert bad and set(bad) <= trace.skipped(cpu_text)

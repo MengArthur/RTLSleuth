@@ -15,11 +15,11 @@
 
 ## Highlights
 
-- **93% repaired instead of 80%, at 72% lower LLM cost.** 43 RISC-V CPUs with four bugs each, 86 sessions per side, against the same agent that can read, search, edit and re-run the tests.
-- **Two real bugs in a GPU with 14k GitHub stars.** Nothing was injected. Its own example programs pass, but 36 of 40 random kernels failed. The agent fixed both bugs in 10 of 10 sessions.
+- **93% repaired instead of 80%, at 72% lower LLM cost.** 43 buggy versions of a RISC-V CPU with four bugs each, 86 sessions per side, against the same agent that can read, search, edit and re-run the tests.
+- **Two real bugs in a GPU with 14k GitHub stars.** Nothing was injected (only syntax was converted for Icarus Verilog). Its own example programs pass, but 36 of 40 random kernels failed. The random tests exposed two design errors, and the agent fixed both in 10 of 10 sessions.
 - **Works on your own design.** Upload Verilog with its testbench; no correct version of the RTL is needed. The output is a patch, the fixed files and a debug report.
 - **Three kinds of chips, one agent.** A RISC-V CPU, a GPU, and an int8 NPU designed for this project (all 18 versions with three bugs each repaired).
-- **Fixes are checked, not believed.** Every result is judged by 300 hidden tests the agent never saw, plus equivalence proof with Yosys or 1,000 more tests.
+- **Fixes are checked, not believed.** Every CPU, GPU and NPU result is judged by 300 hidden tests the agent never saw, plus equivalence proof with Yosys or 1,000 more tests.
 
 ## Why
 
@@ -54,21 +54,21 @@ At a multiplexer only the input that was selected is followed, and at a register
 
 Claude Haiku in all sessions. "Repaired" means that all 300 hidden tests pass, and 1,000 more if the circuit is not proven equal to the original.
 
-**Four bugs per CPU** (PicoRV32, about 3,000 lines). The agent is not told how many bugs there are.
+**Four bugs per CPU.** 43 versions of PicoRV32 (about 3,000 lines), each with a different set of four injected bugs. The agent is not told how many bugs there are.
 
 | The agent has | CPUs repaired | Bugs fixed | Input tokens | LLM cost |
 |---|---:|---:|---:|---:|
 | Source, search, edit, test feedback | 69 / 86 (80%) | 301 / 344 | 1.96M | $0.105 |
 | **RTLSleuth: + shrinking, back-trace, Skill** | **80 / 86 (93%)** | **327 / 344** | **0.98M** | **$0.029** |
 
-Tokens and cost are means per session. Compared CPU by CPU: 13 points more repaired (95% interval 4 to 23) and 45% fewer input tokens (38% to 52%).
+Tokens and cost are means per session. Compared CPU by CPU: 13 points more repaired (95% interval 2 to 23) and 45% fewer input tokens (38% to 52%). The saving is largest on the hardest CPUs.
 
 **What each part adds** (first 24 CPUs, 48 sessions per row):
 
 | Step | CPUs repaired | Input tokens |
 |---|---|---|
 | Test feedback → + shrinking | 34 → 35 | 38% fewer |
-| → + back-trace and Skill | 35 → 43 | another 15% fewer |
+| → + back-trace and Skill | 35 → 43 | another 15% fewer (95% interval −1% to 28%) |
 
 **A clean check.** The last 19 CPUs use 20 new bugs that were written after the tools and the Skill were finished, and hide every name that identifies the CPU. RTLSleuth repaired 37 of 38 against 35 of 38, with 43% fewer tokens and 64% lower cost. The saving is confirmed; these bugs are easier, so the repair rates are close.
 
@@ -76,12 +76,12 @@ Tokens and cost are means per session. Compared CPU by CPU: 13 points more repai
 
 | Design | Result |
 |---|---|
-| [tiny-gpu](https://github.com/adam-maj/tiny-gpu), as published | 2 real bugs found and fixed in 10 of 10 sessions |
-| int8 NPU (8x8 systolic array, `rtlsleuth/npu/npu.v`), 3 bugs each | 36 of 36 sessions repaired, 25 with proof |
+| [tiny-gpu](https://github.com/adam-maj/tiny-gpu), as published | both real bugs fixed in 10 of 10 sessions (5 with the back-trace, 5 without) |
+| int8 NPU (8x8 systolic array, `rtlsleuth/npu/npu.v`), 3 bugs each | 36 of 36 sessions repaired (18 with the back-trace, 18 without), 25 with proof |
 | One bug per CPU, 24 bugs x 3 runs | 70 of 72 repaired; 64 of 72 without any test feedback |
-| [CirFix benchmark](https://github.com/hammad-a/verilog_repair), 32 bugs x 2 runs | testbench passes in 62 of 64; 53 also pass the equivalence check |
+| [CirFix benchmark](https://github.com/hammad-a/verilog_repair), 32 bugs x 2 runs | agent with test feedback only, no back-trace: testbench passes in 62 of 64; 53 also pass a stricter check (50 equivalence proofs, 3 with a second test address) |
 
-On the small designs (GPU, NPU) the agent also succeeds without the back-trace. The tools pay off when the design is large or several bugs overlap.
+On the small designs (GPU, NPU) the agent also succeeds without the back-trace, and the back-trace does not save tokens there. The tools pay off when the design is large or several bugs overlap.
 
 **Regression triage.** 176 failing tests from three broken CPUs were grouped by the source lines the wrong value came through: 16 groups instead of 37, and no group mixed two different bugs.
 
@@ -160,6 +160,9 @@ The agent has no shell and no file access, only the MCP tools. It cannot change 
 
 - In the experiments, the bugs in the CPU and the NPU are injected; the correct design is known, which is what makes hidden grading and proof possible. On a new design the agent has only the tests.
 - Not proven equal does not mean wrong: some fixes are a different circuit that passes every test.
+- 72% compares the total LLM cost of all sessions. The mean saving per CPU is 56% (46% to 65%).
+- In the 6 sessions that were not repaired, the agent stopped by itself with a branch or jump bug left. In 5 of them the trace had shown a source line that is not compiled (`ifdef`), which may have misled it. This is fixed now; the numbers are from before the fix.
+- Sessions with a network error or a usage limit are not counted; they were run again.
 - PicoRV32 is well known. Its signal names were replaced by codes, but in the first set the file name was still visible. The clean check removes it.
 - The Skill was written after the first set of bugs, before the second.
 - Costs are the API prices reported by the CLI.
