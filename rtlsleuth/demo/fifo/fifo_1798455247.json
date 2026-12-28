@@ -1,0 +1,129 @@
+{
+ "id": "fifo_1798455247",
+ "bug": "design",
+ "target": "custom",
+ "group": "D",
+ "model": "haiku",
+ "finish": {
+  "file": "fifo.v",
+  "line": 24,
+  "cause": "The full flag was decoded as level == DEPTH-1, so the FIFO reported full and refused writes at 7 of 8 words. It must be level == DEPTH, since all DEPTH slots hold data when full. This was the last of the two bugs fixed; the first was the level update at lines 40-43, where a simultaneous push and pop incremented level instead of leaving it unchanged.",
+  "tests": 2,
+  "passed": true
+ },
+ "patch": "--- a/fifo.v\n+++ b/fifo.v\n@@ -21,7 +21,7 @@\n     wire push = wr_en && !full;\n     wire pop  = rd_en && !empty;\n \n-    assign full    = (level == DEPTH - 1);\n+    assign full    = (level == DEPTH);\n     assign empty   = (level == 0);\n     assign rd_data = mem[rd_ptr];\n \n@@ -37,9 +37,9 @@\n             end\n             if (pop)\n                 rd_ptr <= rd_ptr + 1'b1;\n-            if (push)\n+            if (push && !pop)\n                 level <= level + 1'b1;\n-            else if (pop)\n+            else if (pop && !push)\n                 level <= level - 1'b1;\n         end\n     end\n",
+ "steps": [
+  {
+   "t": 11.1,
+   "tool": "case",
+   "args": {},
+   "say": "Get the failing testbench output and the file list to see the first failure.",
+   "result": "The design of an engineer. Top module: fifo. Clock: clk.\nSource, as one listing with one set of line numbers:\n  fifo.v: lines 1 to 46\nPorts of fifo: input clk, input rst_n, input wr_en, input wr_data[7:0], input rd_en, output rd_data[7:0], output full, output empty, output level[3:0]\nTestbench files (correct, cannot be changed): fifo_tb.v. Look at them with read or search and the argument file.\nThere is no written specification. What is right follows from the testbench, the names and the comments. Repair the general behaviour, never write code that only satisfies the values of this test.\n\nThe design can have several independent bugs; this failure shows one of them.\n48 of 48 tests fail at the moment.\nFirst difference, in clock cycle 7: message of the testbench: wanted no error, got ERROR at 70000: level is 2, expected 1\n\nTestbench fifo_tb in fifo_tb.v, seed 17, simulation time 70. Output around the failure:\n  ERROR at 70000: level is 2, expected 1\n  ERROR at 80000: level is 3, expected 2\n  ERROR at 90000: level is 4, expected 2\n  ERROR at 100000: level is 4, expected 2\n  FAIL: 4 errors",
+   "ok": true
+  },
+  {
+   "t": 12.6,
+   "tool": "read",
+   "args": {
+    "start": 1,
+    "end": 46
+   },
+   "say": "Read the full fifo.v to have the design in view alongside the failure.",
+   "result": "1: // Synchronous FIFO with first-word fall-through.\n2: `timescale 1ns/1ps\n3: module fifo #(\n4:     parameter WIDTH = 8,\n5:     parameter DEPTH = 8,\n6:     parameter ADDR  = 3\n7: ) (\n8:     input  wire             clk,\n9:     input  wire             rst_n,\n10:     input  wire             wr_en,\n11:     input  wire [WIDTH-1:0] wr_data,\n12:     input  wire             rd_en,\n13:     output wire [WIDTH-1:0] rd_data,\n14:     output wire             full,\n15:     output wire             empty,\n16:     output reg  [ADDR:0]    level\n17: );\n18:     reg [WIDTH-1:0] mem [0:DEPTH-1];\n19:     reg [ADDR-1:0]  wr_ptr, rd_ptr;\n20: \n21:     wire push = wr_en && !full;\n22:     wire pop  = rd_en && !empty;\n23: \n24:     assign full    = (level == DEPTH - 1);\n25:     assign empty   = (level == 0);\n26:     assign rd_data = mem[rd_ptr];\n27: \n28:     always @(posedge clk or negedge rst_n) begin\n29:         if (!rst_n) begin\n30:             wr_ptr <= 0;\n31:             rd_ptr <= 0;\n32:             level  <= 0;\n33:         end else begin\n34:             if (push) begin\n35:                 mem[wr_ptr] <= wr_data;\n36:                 wr_ptr      <= wr_ptr + 1'b1;\n37:             end\n38:             if (pop)\n39:                 rd_ptr <= rd_ptr + 1'b1;\n40:             if (push)\n41:                 level <= level + 1'b1;\n42:             else if (pop)\n43:                 level <= level - 1'b1;\n44:         end\n45:     end\n46: endmodule",
+   "ok": true
+  },
+  {
+   "t": 13.1,
+   "tool": "read",
+   "args": {
+    "file": "fifo_tb.v",
+    "start": 1,
+    "end": 120
+   },
+   "say": "Read the testbench to learn the stimulus and the expected level behaviour.",
+   "result": "1: // Random pushes and pops, compared with a simple queue. Another seed: vvp sim +seed=7\n2: `timescale 1ns/1ps\n3: module fifo_tb;\n4:     reg        clk = 0, rst_n = 0, wr_en = 0, rd_en = 0;\n5:     reg  [7:0] wr_data = 0;\n6:     wire [7:0] rd_data;\n7:     wire       full, empty;\n8:     wire [3:0] level;\n9: \n10:     fifo dut (.clk(clk), .rst_n(rst_n), .wr_en(wr_en), .wr_data(wr_data), .rd_en(rd_en),\n11:               .rd_data(rd_data), .full(full), .empty(empty), .level(level));\n12: \n13:     always #5 clk = ~clk;\n14: \n15:     reg [7:0] queue [0:1023];\n16:     integer   head = 0, tail = 0, errors = 0, n, seed;\n17: \n18:     initial begin\n19:         if (!$value$plusargs(\"seed=%d\", seed)) seed = 1;\n20:         repeat (3) @(negedge clk);\n21:         rst_n = 1;\n22:         for (n = 0; n < 400; n = n + 1) begin\n23:             @(negedge clk);\n24:             // the outputs must agree with the queue\n25:             if (level !== tail - head) begin\n26:                 $display(\"ERROR at %0t: level is %0d, expected %0d\", $time, level, tail - head);\n27:                 errors = errors + 1;\n28:             end\n29:             if (full !== (tail - head == 8)) begin\n30:                 $display(\"ERROR at %0t: full is %b with %0d words\", $time, full, tail - head);\n31:                 errors = errors + 1;\n32:             end\n33:             if (tail != head && rd_data !== queue[head]) begin\n34:                 $display(\"ERROR at %0t: rd_data is %h, expected %h\", $time, rd_data, queue[head]);\n35:                 errors = errors + 1;\n36:             end\n37:             if (errors > 3) n = 400;\n38:             wr_en   = ($random(seed) & 3) != 0;\n39:             rd_en   = ($random(seed) & 3) == 0 || n > 200 && ($random(seed) & 1);\n40:             wr_data = $random(seed);\n41:             // update the queue the way the FIFO should at the next clock edge\n42:             if (wr_en && tail - head < 8) begin\n43:                 if (rd_en && tail != head) begin queue[tail] = wr_data; tail = tail + 1; head = head + 1; end\n44:                 else begin queue[tail] = wr_data; tail = tail + 1; end\n45:             end else if (rd_en && tail != head) head = head + 1;\n46:         end\n47:         if (errors == 0) $display(\"PASS: all checks are right\");\n48:         else             $display(\"FAIL: %0d errors\", errors);\n49:         $finish;\n50:     end\n51: endmodule",
+   "ok": true
+  },
+  {
+   "t": 18.1,
+   "tool": "edit",
+   "args": {
+    "old": "            if (push)\n                level <= level + 1'b1;\n            else if (pop)\n                level <= level - 1'b1;",
+    "new": "            if (push && !pop)\n                level <= level + 1'b1;\n            else if (pop && !push)\n                level <= level - 1'b1;"
+   },
+   "say": "Simultaneous push and pop must leave level unchanged; the original chain incremented on both, which matches the testbench's level 2 vs expected 1 failure.",
+   "result": "edited:\n38:             if (pop)\n39:                 rd_ptr <= rd_ptr + 1'b1;\n40:             if (push && !pop)\n41:                 level <= level + 1'b1;\n42:             else if (pop && !push)\n43:                 level <= level - 1'b1;\n44:         end\n45:     end",
+   "ok": true
+  },
+  {
+   "t": 26.6,
+   "tool": "test",
+   "args": {},
+   "say": "Check whether the simultaneous push/pop level error is gone and what the next failure is.",
+   "result": "48 of 48 tests still fail (before: 48). Next failure:\nFirst difference, in clock cycle 12: message of the testbench: wanted no error, got ERROR at 120000: full is 1 with 7 words\n\nTestbench fifo_tb in fifo_tb.v, seed 11, simulation time 120. Output around the failure:\n  ERROR at 120000: full is 1 with 7 words\n  ERROR at 130000: level is 7, expected 8\n  ERROR at 140000: level is 6, expected 7\n  ERROR at 150000: level is 6, expected 7\n  FAIL: 4 errors\n(19 test runs left)",
+   "ok": true
+  },
+  {
+   "t": 28.8,
+   "tool": "edit",
+   "args": {
+    "old": "    assign full    = (level == DEPTH - 1);",
+    "new": "    assign full    = (level == DEPTH);"
+   },
+   "say": "full must assert when all DEPTH slots hold data; DEPTH-1 makes the FIFO refuse the eighth word, which matches the 'full is 1 with 7 words' failure.",
+   "result": "edited:\n22:     wire pop  = rd_en && !empty;\n23: \n24:     assign full    = (level == DEPTH);\n25:     assign empty   = (level == 0);\n26:     assign rd_data = mem[rd_ptr];",
+   "ok": true
+  },
+  {
+   "t": 38.7,
+   "tool": "test",
+   "args": {},
+   "say": "Check whether full now matches the word count and what fails next.",
+   "result": "all 48 tests pass",
+   "ok": true
+  },
+  {
+   "t": 41.2,
+   "tool": "finish",
+   "args": {
+    "line": 24,
+    "cause": "The full flag was decoded as level == DEPTH-1, so the FIFO reported full and refused writes at 7 of 8 words. It must be level == DEPTH, since all DEPTH slots hold data when full. This was the last of the two bugs fixed; the first was the level update at lines 40-43, where a simultaneous push and pop incremented level instead of leaving it unchanged."
+   },
+   "say": "All 48 seeds pass after the second fix, so the session can end.",
+   "result": "finished",
+   "ok": true
+  }
+ ],
+ "progress": [
+  [
+   11,
+   48
+  ],
+  [
+   26,
+   48
+  ],
+  [
+   39,
+   0
+  ]
+ ],
+ "design": "custom",
+ "usage": {
+  "os": "nt",
+  "seconds": 56,
+  "input_tokens": 79746,
+  "output_tokens": 2492,
+  "cost_usd": 0.00499011,
+  "model": "claude-haiku-5-5"
+ },
+ "grade": {
+  "compiled": true,
+  "hidden": {
+   "passed": 144,
+   "total": 144
+  },
+  "proof": null,
+  "new_tests": true
+ }
+}

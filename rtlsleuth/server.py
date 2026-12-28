@@ -44,12 +44,15 @@ def main():
         more = {"source": cfg["source"]}
         session.SESSIONS = target_session.SESSIONS = Path(cfg["folder"])
         cfg |= {"bug": "design", "group": "D", "target": cfg["design"], "kind": "experiment" if cfg["design"] == "cpu" else "target", "names": "original"}
+        if cfg["design"] == "custom":
+            import custom
+            custom.load(cfg["folder"])
     if cfg.get("kind") == "target":
         import importlib
 
         import target_session
         t = importlib.import_module(cfg["target"])
-        Session, TOOLS, cfg["names"] = target_session.Session, target_session.TOOLS, cfg["target"]
+        Session, TOOLS, cfg["names"] = getattr(t, "Session", target_session.Session), target_session.TOOLS, cfg["target"]
         for n in ("search", "read", "edit", "test"):
             SPEC[n] = (SPEC[n][0].replace("picorv32.v", t.FILE), *SPEC[n][1:])
         SPEC["test"] = ("Compile the current source and run 60 random tests; shows the next failing one. Limited number of runs.", {}, [])
@@ -57,6 +60,12 @@ def main():
         SPEC["why"] = ("Back-trace on the waveform of the current failing test: which source line gave this signal its value in this cycle, which conditions selected "
                        "that line, and which values it used; then the same for those values, depth steps back in time. Signals can be hierarchical and can have a "
                        "bit range, e.g. a.b.acc[47:24]. Without arguments it starts at the wrong value.", *SPEC["why"][1:])
+        if cfg["target"] == "custom":
+            for n in ("search", "read"):
+                SPEC[n] = (SPEC[n][0] + " With file: the same in a testbench or data file.", SPEC[n][1] | {"file": STR}, SPEC[n][2])
+            SPEC["test"] = ("Compile the current source and run the testbench (all seeds); shows the next failure. Limited number of runs.", {}, [])
+            SPEC["case"] = ("The files, the specification if there is one, and the current failure of the testbench.", {}, [])
+            SPEC["why"] = (SPEC["why"][0].replace("Without arguments it starts at the wrong value.", "Name the signal that has the wrong value; without a name it starts at an output of the design."), *SPEC["why"][1:])
     if "kind" not in cfg and cfg.get("names", "hidden") == "hidden":
         for n in ("search", "read", "edit"):
             SPEC[n] = (SPEC[n][0].replace("picorv32.v", "cpu.v"), *SPEC[n][1:])

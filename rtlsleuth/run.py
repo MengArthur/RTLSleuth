@@ -7,6 +7,7 @@ programs the agent never saw, and an equivalence proof against the original CPU.
 import argparse
 import json
 import os
+import signal
 import random
 import shutil
 import subprocess
@@ -116,6 +117,21 @@ def apply(text, patch):
     return "".join(out + src[at:])
 
 
+CHILD = {"process": None, "stop": False}
+
+
+def stop():
+    """End the running agent together with the programs it started; one that is about to start ends as well."""
+    CHILD["stop"] = True
+    cpu.halt()
+    p = CHILD["process"]
+    if p and p.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True, stdin=subprocess.DEVNULL)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+
+
 def agent(cfg, prompt, tools, f, model, timeout=3000):
     """One headless Claude Code session with only our MCP tools. Returns its log (file f, written by the server) with the usage added."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("CLAUDE")} | {"MCP_TIMEOUT": "120000", "MCP_TOOL_TIMEOUT": "900000"}
@@ -128,12 +144,24 @@ def agent(cfg, prompt, tools, f, model, timeout=3000):
                "--allowedTools", ",".join(f"mcp__rtl__{t}" for t in tools), "--model", model, "--output-format", "json", "--no-session-persistence"]
         t = time.time()
         try:
-            p = cpu.sh(cmd, cwd=d, env=env, timeout=timeout)
-            r = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {"error": p.stderr[-300:]}
+            CHILD["process"] = p = subprocess.Popen(cmd, cwd=d, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                                    encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=os.name != "nt")
+            if CHILD["stop"]:
+                stop()
+            try:
+                out, err = p.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                stop()
+                p.communicate()
+                raise
+            finally:
+                CHILD["process"] = None
+            r = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": err[-300:] or "the agent was stopped"}
         except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
             r = {"error": type(e).__name__}
     if not f.exists() or r.get("is_error") or r.get("error") and r["error"] != "TimeoutExpired":
-        f.unlink(missing_ok=True)                         # usage limit or start-up problem: not a result, run it again later
+        if not CHILD["stop"]:
+            f.unlink(missing_ok=True)                         # usage limit or start-up problem: not a result, run it again later
         raise RuntimeError(f"{cfg['id']}: {str(r.get('result') or r.get('error'))[:200]}")
     log = json.loads(f.read_text(encoding="utf-8"))
     u = r.get("usage", {})

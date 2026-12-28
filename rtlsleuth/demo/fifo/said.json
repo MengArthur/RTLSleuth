@@ -1,0 +1,18 @@
+[
+ [
+  0.1,
+  "Compiling the design and running its testbench ..."
+ ],
+ [
+  21.7,
+  "Regression: 48 of 48 tests fail. The agent is looking for the causes ..."
+ ],
+ [
+  78.0,
+  "Checking the fixed design with 144 new tests ..."
+ ],
+ [
+  99.7,
+  "Done: 144 of 144 new tests pass."
+ ]
+]

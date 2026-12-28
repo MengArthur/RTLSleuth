@@ -128,3 +128,73 @@ def test_debug_says_nothing_about_a_clean_design(tmp_path, monkeypatch):
     said = []
     assert debug.debug("cpu", cpu.GOLDEN.read_text(encoding="utf-8"), "clean", say=said.append) is None
     assert "Nothing to debug" in said[-1]
+
+
+def test_platform_recognises_designs_and_replays_a_saved_run():
+    import app
+    assert app.detect(cpu.GOLDEN.read_text(encoding="utf-8")) == "cpu"
+    assert app.detect("module something_else(input a); endmodule") is None
+    folders = sorted((cpu.HERE / "demo").glob("*/said.json"))
+    assert folders
+    for f in folders:
+        said, s, running = app.saved_run(f.parent, 0.5)
+        assert running and s is None                                   # nothing of the future is visible
+        said, s, running = app.saved_run(f.parent, json.loads(f.read_text(encoding="utf-8"))[1][0] + 30)
+        assert running and s["steps"] and "grade" not in s and not s["patch"]
+        said, s, running = app.saved_run(f.parent, 1e9)
+        assert not running and s["grade"]["hidden"]["passed"] == s["grade"]["hidden"]["total"]
+
+
+FAILS = ["ERROR a=0 y=2", "ERROR a=0", "ERROR: 0 expected, got 1", "Mismatch: 0 vs 1", "FAIL: 0/4 tests passed", "TEST_FAILED", "error_count = 4", "Test not passed", "Simulation OK=0",
+         "15 of 20 tests passed", "Passed: 15/20", "test 15: BAD", "q does not match", "Clear test failed", "errors=3 tests=10"]
+PASSES = ["Errors: 0", "Number of errors found so far = 0", "0 of 10 failed", "0 mismatches", "Passed 10, Failed 0", "Test 3: parity error detection ... PASS", "All tests passed", "20 of 20 tests passed"]
+
+
+@pytest.mark.parametrize("line", FAILS)
+def test_failing_testbench_output_is_never_a_pass(line):
+    import custom
+    custom.P = {"expected": {}, "texts": {}}
+    assert custom.judge([(0.0, line, 0), (1.0, "simulation finished", 0)], 0, "tb")
+
+
+@pytest.mark.parametrize("line", PASSES)
+def test_passing_testbench_output_is_not_a_failure(line):
+    import custom
+    custom.P = {"expected": {}, "texts": {}}
+    assert custom.judge([(0.0, "Testing error recovery", 0), (1.0, line, 0)], 0, "tb") is None and custom.is_good(line)
+
+
+def test_uploaded_design_fails_and_its_patch_applies(tmp_path):
+    """Two files with Windows line ends, no final newline and a testbench of their own."""
+    import custom
+    files = [{"name": "add.v", "text": "module add(input [3:0] a, b, output [4:0] y);\r\n  assign y = a - b;\r\nendmodule"},
+             {"name": "top.v", "text": "module top(input clk, input [3:0] a, b, output reg [4:0] q);\n  wire [4:0] y;\n  add u(a, b, y);\n  always @(posedge clk) q <= y;\nendmodule\n"},
+             {"name": "tb.v", "text": "module tb;\n  reg clk = 0; reg [3:0] a = 3, b = 2; wire [4:0] q;\n  top u(clk, a, b, q);\n  always #5 clk = ~clk;\n"
+                                      "  initial begin\n    @(posedge clk); #1;\n    if (q !== 5) $display(\"ERROR q=%0d\", q); else $display(\"PASS\");\n    $finish;\n  end\nendmodule\n"}]
+    assert [f["role"] for f in custom.inspect(files)] == ["design", "design", "testbench"]
+    text = custom.save(tmp_path, files)
+    custom.first_run(text)
+    assert custom.check(custom.build(text, tmp_path), custom.generate(0))["got"] == "ERROR q=1"
+    fixed = text.replace("a - b", "a + b")
+    assert custom.check(custom.build(fixed, tmp_path), custom.generate(0)) is None
+    p = custom.patch(text, fixed)
+    assert "a/add.v" in p and "top.v" not in p and "\\ No newline at end of file" in p
+    assert custom.restore("add.v", custom.split(fixed)["add.v"]) == files[0]["text"].replace("a - b", "a + b")
+
+
+def test_included_design_file_other_encoding_and_name(tmp_path):
+    """The repaired line is in an included file with a Chinese name and Big5 comments; the bytes around it stay the same."""
+    import custom
+    raw = "// \u8a08\u6578\u5668\r\nmodule inv(input [3:0] x, output [3:0] y);\n  assign y = -x; // \u53cd\u76f8\r\nendmodule\n".encode("cp950")
+    files = [{"name": "\u53cd\u76f8.v", "text": raw.decode("latin-1"), "bytes": True},
+             {"name": "top.v", "text": '`include "\u53cd\u76f8.v"\nmodule top(input [3:0] x, output [3:0] y);\n  inv u(x, y);\nendmodule\n'},
+             {"name": "tb.v", "text": 'module tb;\n  reg [3:0] x = 5; wire [3:0] y;\n  top u(x, y);\n  initial begin #1 if (y !== 10) $display("FAIL"); else $display("PASS"); $finish; end\nendmodule\n'}]
+    text = custom.save(tmp_path, files)
+    custom.first_run(text)
+    assert custom.check(custom.build(text, tmp_path), custom.generate(0))
+    fixed = text.replace("= -x", "= ~x")
+    assert custom.check(custom.build(fixed, tmp_path), custom.generate(0)) is None
+    custom.deliver(tmp_path, fixed)
+    assert (tmp_path / "fixed" / "\u53cd\u76f8.v").read_bytes() == raw.replace(b"= -x", b"= ~x")
+    assert (tmp_path / "fixed" / "top.v").read_bytes() == files[1]["text"].encode("utf-8")
+    assert b"top.v" not in custom.patch(text, fixed, raw=True)

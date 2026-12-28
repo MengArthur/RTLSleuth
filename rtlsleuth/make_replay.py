@@ -50,7 +50,7 @@ def load(f):
 
 
 def kind(s):
-    return s["target"] if s.get("target") in ("gpu", "npu") else "cpuN" if "+" in s["bug"] or s.get("design") else "cpu1"
+    return "custom" if s.get("design") == "custom" else s["target"] if s.get("target") in ("gpu", "npu") else "cpuN" if "+" in s["bug"] or s.get("design") else "cpu1"
 
 
 def without_source(s):

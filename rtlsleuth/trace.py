@@ -14,13 +14,13 @@ sys.setrecursionlimit(100000)              # the multiplier is a long chain of s
 MASK = lambda n: (1 << n) - 1
 
 
-def read_vcd(path):
-    """{signal name relative to the CPU: ([times], [bit strings])}"""
+def read_vcd(path, drop=2):
+    """{signal name relative to the design: ([times in ns], [bit strings])}; drop = how many scopes are above its signals (tb.cpu: 2)"""
     names, scope, hist = defaultdict(list), [], {}
     with open(path) as f:
         head = f.read(4000)
-        m = re.search(r"\$timescale\s+(\d+)\s*(ps|ns)", head)
-        ns = 1 / int(m[1]) if m[2] == "ns" else 1000 / int(m[1])          # time steps per ns
+        m = re.search(r"\$timescale\s+(\d+)\s*(s|ms|us|ns|ps|fs)\b", head)
+        ns = 1 / (int(m[1]) * {"s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1, "ps": 1e-3, "fs": 1e-6}[m[2]])          # time steps per ns
         f.seek(0)
         for line in f:
             w = line.split()
@@ -31,7 +31,7 @@ def read_vcd(path):
             elif w[0] == "$upscope":
                 scope.pop()
             elif w[0] == "$var":
-                names[w[3]].append((".".join(scope[2:] + [w[4]]), int(w[2])))      # drop "tb.cpu"
+                names[w[3]].append((".".join(scope[drop:] + [w[4]]), int(w[2])))      # drop "tb.cpu"
             elif w[0] == "$enddefinitions":
                 break
         t, wid = 0, {k: v[0][1] for k, v in names.items()}
@@ -66,11 +66,11 @@ def show(v):
 
 
 class Trace:
-    def __init__(self, net, vcd, source, split=False):
+    def __init__(self, net, vcd, source, split=False, drop=2):
         """split: follow single bit ranges of wide signals, e.g. one of many lanes packed into one vector (GPU, NPU)."""
         self.split = split
         self.src = source.splitlines()
-        self.wave = read_vcd(vcd)
+        self.wave = read_vcd(vcd, drop)
         self.cells = net["cells"]
         self.drv, self.name, self.nets, self.alias = {}, {}, {}, defaultdict(set)
         for c, d in self.cells.items():

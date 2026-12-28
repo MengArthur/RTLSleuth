@@ -1,0 +1,386 @@
+{
+ "id": "cpu_rev_a_1798455992",
+ "bug": "design",
+ "group": "D",
+ "names": "original",
+ "model": "haiku",
+ "finish": {
+  "file": "cpu_rev_a.v",
+  "line": 2476,
+  "cause": "Signed REM computed its result sign from the XOR of both operand signs (instr_rem && rs1[31] != rs2[31]). REM must take the sign of the dividend only, so the term is now (instr_rem && pcpi_rs1[31]). Earlier fixes: line 1818 (taken branch did not cancel the sequential prefetch's decoder_trigger, so the pc+4 word was decoded as pc+8) and line 1904 (LH did not sign-extend the loaded halfword).",
+  "tests": 3,
+  "passed": true
+ },
+ "patch": "--- a/cpu_rev_a.v\n+++ b/cpu_rev_a.v\n@@ -1815,6 +1815,7 @@\n \t\t\t\t\tif (mem_done)\n \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n \t\t\t\t\tif (TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0) begin\n+\t\t\t\t\t\tdecoder_trigger <= 0;\n \t\t\t\t\t\tset_mem_do_rinst = 1;\n \t\t\t\t\tend\n \t\t\t\tend else begin\n@@ -1900,7 +1901,7 @@\n \t\t\t\t\t\t(* parallel_case, full_case *)\n \t\t\t\t\t\tcase (1'b1)\n \t\t\t\t\t\t\tlatched_is_lu: reg_out <= mem_rdata_word;\n-\t\t\t\t\t\t\tlatched_is_lh: reg_out <= mem_rdata_word[15:0];\n+\t\t\t\t\t\t\tlatched_is_lh: reg_out <= $signed(mem_rdata_word[15:0]);\n \t\t\t\t\t\t\tlatched_is_lb: reg_out <= $signed(mem_rdata_word[7:0]);\n \t\t\t\t\t\tendcase\n \t\t\t\t\t\tdecoder_trigger <= 1;\n@@ -2472,7 +2473,7 @@\n \t\t\trunning <= 1;\n \t\t\tdividend <= (instr_div || instr_rem) && pcpi_rs1[31] ? -pcpi_rs1 : pcpi_rs1;\n \t\t\tdivisor <= ((instr_div || instr_rem) && pcpi_rs2[31] ? -pcpi_rs2 : pcpi_rs2) << 31;\n-\t\t\toutsign <= (instr_div && (pcpi_rs1[31] != pcpi_rs2[31]) && |pcpi_rs2) || (instr_rem && (pcpi_rs1[31] != pcpi_rs2[31]));\n+\t\t\toutsign <= (instr_div && (pcpi_rs1[31] != pcpi_rs2[31]) && |pcpi_rs2) || (instr_rem && pcpi_rs1[31]);\n \t\t\tquotient <= 0;\n \t\t\tquotient_msk <= 1 << 31;\n \t\tend else\n",
+ "steps": [
+  {
+   "t": 0.0,
+   "tool": "case",
+   "args": {},
+   "say": "Get the first failing test and the point where the CPU diverges from the reference model.",
+   "result": "PicoRV32, a 32-bit RISC-V CPU (RV32IM, no interrupts, no compressed instructions), source file picorv32.v, disagrees with the reference model on a test program. There can be several independent bugs in picorv32.v; this program shows one of them. The testbench and the reference model are correct.\n100 of 100 random programs fail at the moment.\nFirst difference: retired instruction number 2, reported in clock cycle 54\n  instruction: 8: ebreak\n  rd: wanted 0x0, got 0x7\n  the CPU executed instruction word 0x02d783b3 instead of 0x00100073\n\nProgram (2 instructions, automatically reduced from 151; all registers start at 0):\n     0: beq x4, x10, 0x8\n     4: mul x7, x15, x13\n>    8: ebreak\n\nCorrect results of the last instructions before the difference (pc: rd = value / store):\n     0: beq x4, x10, 0x8",
+   "ok": true
+  },
+  {
+   "t": 4.6,
+   "tool": "why",
+   "args": {},
+   "say": "Trace back from the wrong instruction word fetched at pc 8 to see whether the branch redirect or the fetch is at fault.",
+   "result": "rvfi_rd_addr = 0x7 in cycle 53, unchanged until cycle 54   (register, set by the clock edge after cycle 52)\n    line 2015: rvfi_rd_addr <= latched_rd ^ 1;\n    selected by: dbg_insn_opcode=0x2d783b3 (cycle 52), resetn=1 (cycle 52), cpuregs_write=1 (cycle 52), irq_state=0x0 (cycle 52)\n    from: latched_rd=0x7 (cycle 52)\n  latched_rd = 0x7 in cycle 14, unchanged until cycle 52   (register, set by the clock edge after cycle 13)\n      line 1535: latched_rd <= decoded_rd;\n      selected by: resetn=1 (cycle 13), cpu_state=0x40 (cycle 13), decoder_trigger=1 (cycle 13), irq_active=0 (cycle 13), irq_delay=0 (cycle 13), irq_pending=x (cycle 13), irq_mask=0xffffffff (cycle 13), irq_state=0x0 (cycle 13)\n      from: decoded_rd=0x7 (cycle 13)\n    decoded_rd = 0x7 in cycle 13   (register, set by the clock edge after cycle 12)\n        line 882: decoded_rd <= mem_rdata_latched[11:7];\n        selected by: mem_do_rinst=1 (cycle 12), mem_done=1 (cycle 12), mem_rdata_latched=0x2d783b3 (cycle 12)\n        from: mem_rdata_latched=0x2d783b3 (cycle 12)\n      mem_rdata_latched = 0x2d783b3 in cycle 12\n          line 386: assign mem_rdata_latched = COMPRESSED_ISA && mem_la_use_prefetched_high_word ? {16'bx, mem_16bit_buffer} :\n          selected by: mem_la_use_prefetched_high_word=0, mem_la_secondword=0, mem_la_firstword=0\n          from: mem_rdata_latched_noshuffle=0x2d783b3\n        mem_rdata_latched_noshuffle = 0x2d783b3 in cycle 12\n            line 384: assign mem_rdata_latched_noshuffle = (mem_xfer || LATCHED_MEM_RDATA) ? mem_rdata : mem_rdata_q;\n            selected by: mem_xfer=1\n            from: mem_rdata=0x2d783b3",
+   "ok": true
+  },
+  {
+   "t": 7.0,
+   "tool": "search",
+   "args": {
+    "pattern": "reg_next_pc|is_beq_bne_blt_bge_bltu_bgeu|mem_la_firstword\\s*<=|decoder_trigger\\s*<="
+   },
+   "say": "Locate where the next PC after a taken branch is computed and where the fetch address is set.",
+   "result": "176: reg [31:0] reg_pc, reg_next_pc, reg_op1, reg_op2, reg_out;\n673: reg is_beq_bne_blt_bge_bltu_bgeu;\n864: is_compare <= |{is_beq_bne_blt_bge_bltu_bgeu, instr_slti, instr_slt, instr_sltiu, instr_sltu};\n874: is_beq_bne_blt_bge_bltu_bgeu <= mem_rdata_latched[6:0] == 7'b1100011;\n974: is_beq_bne_blt_bge_bltu_bgeu <= 1;\n979: is_beq_bne_blt_bge_bltu_bgeu <= 1;\n1040: instr_beq   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b000;\n1041: instr_bne   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b001;\n1042: instr_blt   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b100;\n1043: instr_bge   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b101;\n1044: instr_bltu  <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b110;\n1045: instr_bgeu  <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b111;\n1127: is_beq_bne_blt_bge_bltu_bgeu:\n1137: is_beq_bne_blt_bge_bltu_bgeu <= 0;\n1213: assign next_pc = latched_store && latched_branch ? reg_out & ~1 : reg_next_pc;\n1325: cpuregs_wrdata = reg_next_pc | latched_compr;\n1446: decoder_trigger <= mem_do_rinst && mem_done;\n1459: reg_next_pc <= PROGADDR_RESET;\n1495: current_pc = reg_next_pc;\n1500: current_pc = latched_store ? (latched_stalu ? alu_out_q : reg_out) & ~1 : reg_next_pc;\n1527: reg_next_pc <= current_pc;\n1552: reg_next_pc <= current_pc + (compressed_instr ? 2 : 4);\n1560: reg_next_pc <= current_pc + (compressed_instr ? 2 : 4);\n1569: reg_next_pc <= current_pc + decoded_imm_j;\n1745: if (TWO_CYCLE_ALU || (TWO_CYCLE_COMPARE && is_beq_bne_blt_bge_bltu_bgeu)) begin\n1746: alu_wait_2 <= TWO_CYCLE_ALU && (TWO_CYCLE_COMPARE && is_beq_bne_blt_bge_bltu_bgeu);\n1795: if (TWO_CYCLE_ALU || (TWO_CYCLE_COMPARE && is_beq_bne_blt_bge_bltu_bgeu)) begin\n1796: alu_wait_2 <= TWO_CYCLE_ALU && (TWO_CYCLE_COMPARE && is_beq_bne_blt_bge_bltu_bgeu);\n1811: if (is_beq_bne_blt_bge_bltu_bgeu) begin\n1873: decoder_trigger <= 1;\n1906: decoder_trigger <= 1;\n1967: reg_next_pc[0] <= 0;\n1970: reg_next_pc[1:0] <= 0;",
+   "ok": true
+  },
+  {
+   "t": 8.2,
+   "tool": "read",
+   "args": {
+    "start": 1550,
+    "end": 1575
+   },
+   "say": "Check how reg_next_pc is set for a taken branch (decoded_imm_j target).",
+   "result": "1550: \t\t\t\t\t\tlatched_store <= 1;\n1551: \t\t\t\t\t\treg_out <= irq_pending;\n1552: \t\t\t\t\t\treg_next_pc <= current_pc + (compressed_instr ? 2 : 4);\n1553: \t\t\t\t\t\tmem_do_rinst <= 1;\n1554: \t\t\t\t\tend else\n1555: \t\t\t\t\t\tdo_waitirq <= 1;\n1556: \t\t\t\tend else\n1557: \t\t\t\tif (decoder_trigger) begin\n1558: \t\t\t\t\t`debug($display(\"-- %-0t\", $time);)\n1559: \t\t\t\t\tirq_delay <= irq_active;\n1560: \t\t\t\t\treg_next_pc <= current_pc + (compressed_instr ? 2 : 4);\n1561: \t\t\t\t\tif (ENABLE_TRACE)\n1562: \t\t\t\t\t\tlatched_trace <= 1;\n1563: \t\t\t\t\tif (ENABLE_COUNTERS) begin\n1564: \t\t\t\t\t\tcount_instr <= count_instr + 1;\n1565: \t\t\t\t\t\tif (!ENABLE_COUNTERS64) count_instr[63:32] <= 0;\n1566: \t\t\t\t\tend\n1567: \t\t\t\t\tif (instr_jal) begin\n1568: \t\t\t\t\t\tmem_do_rinst <= 1;\n1569: \t\t\t\t\t\treg_next_pc <= current_pc + decoded_imm_j;\n1570: \t\t\t\t\t\tlatched_branch <= 1;\n1571: \t\t\t\t\tend else begin\n1572: \t\t\t\t\t\tmem_do_rinst <= 0;\n1573: \t\t\t\t\t\tmem_do_prefetch <= !instr_jalr && !instr_retirq;\n1574: \t\t\t\t\t\tcpu_state <= cpu_state_ld_rs1;\n1575: \t\t\t\t\tend",
+   "ok": true
+  },
+  {
+   "t": 9.8,
+   "tool": "search",
+   "args": {
+    "pattern": "latched_branch\\s*<=|cpu_state_exec|mem_do_rinst\\s*<="
+   },
+   "say": "Find where a taken conditional branch sets latched_branch and the fetch restarts.",
+   "result": "1176: localparam cpu_state_exec   = 8'b00001000;\n1192: if (cpu_state == cpu_state_exec)   dbg_ascii_state = \"exec\";\n1464: latched_branch <= 0;\n1492: mem_do_rinst <= !decoder_trigger && !do_waitirq;\n1509: mem_do_rinst <= 1;\n1531: latched_branch <= 0;\n1553: mem_do_rinst <= 1;\n1568: mem_do_rinst <= 1;\n1570: latched_branch <= 1;\n1572: mem_do_rinst <= 0;\n1599: mem_do_rinst <= 1;\n1647: mem_do_rinst <= mem_do_prefetch;\n1648: cpu_state <= cpu_state_exec;\n1670: latched_branch <= 1;\n1702: mem_do_rinst <= 1;\n1721: mem_do_rinst <= mem_do_prefetch;\n1722: cpu_state <= cpu_state_exec;\n1739: mem_do_rinst <= 1;\n1749: mem_do_rinst <= mem_do_prefetch;\n1750: cpu_state <= cpu_state_exec;\n1771: mem_do_rinst <= 1;\n1789: mem_do_rinst <= 1;\n1799: mem_do_rinst <= mem_do_prefetch;\n1800: cpu_state <= cpu_state_exec;\n1805: cpu_state_exec: begin\n1808: mem_do_rinst <= mem_do_prefetch && !alu_wait_2;\n1814: latched_branch <= TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0;\n1821: latched_branch <= instr_jalr;\n1832: mem_do_rinst <= mem_do_prefetch;\n1950: mem_do_rinst <= 0;\n1956: mem_do_rinst <= 1;\n2129: if (cpu_state == cpu_state_exec)   ok = 1;",
+   "ok": true
+  },
+  {
+   "t": 10.9,
+   "tool": "read",
+   "args": {
+    "start": 1805,
+    "end": 1835
+   },
+   "say": "Read the execute-state branch handling: the taken-branch decision and the new PC.",
+   "result": "1805: \t\t\tcpu_state_exec: begin\n1806: \t\t\t\treg_out <= reg_pc + decoded_imm;\n1807: \t\t\t\tif ((TWO_CYCLE_ALU || TWO_CYCLE_COMPARE) && (alu_wait || alu_wait_2)) begin\n1808: \t\t\t\t\tmem_do_rinst <= mem_do_prefetch && !alu_wait_2;\n1809: \t\t\t\t\talu_wait <= alu_wait_2;\n1810: \t\t\t\tend else\n1811: \t\t\t\tif (is_beq_bne_blt_bge_bltu_bgeu) begin\n1812: \t\t\t\t\tlatched_rd <= 0;\n1813: \t\t\t\t\tlatched_store <= TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0;\n1814: \t\t\t\t\tlatched_branch <= TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0;\n1815: \t\t\t\t\tif (mem_done)\n1816: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1817: \t\t\t\t\tif (TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0) begin\n1818: \t\t\t\t\t\tset_mem_do_rinst = 1;\n1819: \t\t\t\t\tend\n1820: \t\t\t\tend else begin\n1821: \t\t\t\t\tlatched_branch <= instr_jalr;\n1822: \t\t\t\t\tlatched_store <= 1;\n1823: \t\t\t\t\tlatched_stalu <= 1;\n1824: \t\t\t\t\tcpu_state <= cpu_state_fetch;\n1825: \t\t\t\tend\n1826: \t\t\tend\n1827: \n1828: \t\t\tcpu_state_shift: begin\n1829: \t\t\t\tlatched_store <= 1;\n1830: \t\t\t\tif (reg_sh == 0) begin\n1831: \t\t\t\t\treg_out <= reg_op1;\n1832: \t\t\t\t\tmem_do_rinst <= mem_do_prefetch;\n1833: \t\t\t\t\tcpu_state <= cpu_state_fetch;\n1834: \t\t\t\tend else if (TWO_STAGE_SHIFT && reg_sh >= 4) begin\n1835: \t\t\t\t\t(* parallel_case, full_case *)",
+   "ok": true
+  },
+  {
+   "t": 13.5,
+   "tool": "search",
+   "args": {
+    "pattern": "assign mem_addr|set_mem_do_rinst|decoded_imm\\s*=|assign decoded_imm|decoded_imm <="
+   },
+   "say": "Find how the memory fetch address is formed and how decoded_imm is computed for branches.",
+   "result": "1122: decoded_imm <= decoded_imm_j;\n1124: decoded_imm <= mem_rdata_q[31:12] << 12;\n1126: decoded_imm <= $signed(mem_rdata_q[31:20]);\n1128: decoded_imm <= $signed({mem_rdata_q[31], mem_rdata_q[7], mem_rdata_q[30:25], mem_rdata_q[11:8], 1'b0});\n1130: decoded_imm <= $signed({mem_rdata_q[31:25], mem_rdata_q[11:7]});\n1132: decoded_imm <= 1'bx;\n1198: reg set_mem_do_rinst;\n1406: set_mem_do_rinst = 0;\n1818: set_mem_do_rinst = 1;\n1955: if (set_mem_do_rinst)",
+   "ok": true
+  },
+  {
+   "t": 14.7,
+   "tool": "read",
+   "args": {
+    "start": 1116,
+    "end": 1134
+   },
+   "say": "Check the immediate decode per instruction type; the branch uses the B-type immediate.",
+   "result": "1116: \t\t\tis_lui_auipc_jal_jalr_addi_add_sub <= 0;\n1117: \t\t\tis_compare <= 0;\n1118: \n1119: \t\t\t(* parallel_case *)\n1120: \t\t\tcase (1'b1)\n1121: \t\t\t\tinstr_jal:\n1122: \t\t\t\t\tdecoded_imm <= decoded_imm_j;\n1123: \t\t\t\t|{instr_lui, instr_auipc}:\n1124: \t\t\t\t\tdecoded_imm <= mem_rdata_q[31:12] << 12;\n1125: \t\t\t\t|{instr_jalr, is_lb_lh_lw_lbu_lhu, is_alu_reg_imm}:\n1126: \t\t\t\t\tdecoded_imm <= $signed(mem_rdata_q[31:20]);\n1127: \t\t\t\tis_beq_bne_blt_bge_bltu_bgeu:\n1128: \t\t\t\t\tdecoded_imm <= $signed({mem_rdata_q[31], mem_rdata_q[7], mem_rdata_q[30:25], mem_rdata_q[11:8], 1'b0});\n1129: \t\t\t\tis_sb_sh_sw:\n1130: \t\t\t\t\tdecoded_imm <= $signed({mem_rdata_q[31:25], mem_rdata_q[11:7]});\n1131: \t\t\t\tdefault:\n1132: \t\t\t\t\tdecoded_imm <= 1'bx;\n1133: \t\t\tendcase\n1134: \t\tend",
+   "ok": true
+  },
+  {
+   "t": 16.7,
+   "tool": "read",
+   "args": {
+    "start": 1940,
+    "end": 1975
+   },
+   "say": "See how the next fetch address is chosen when set_mem_do_rinst or a branch is taken.",
+   "result": "1940: \t\t\t\tnext_irq_pending[irq_buserror] = 1;\n1941: \t\t\tend else\n1942: \t\t\t\tcpu_state <= cpu_state_trap;\n1943: \t\tend\n1944: \t\tif (!CATCH_ILLINSN && decoder_trigger_q && !decoder_pseudo_trigger_q && instr_ecall_ebreak) begin\n1945: \t\t\tcpu_state <= cpu_state_trap;\n1946: \t\tend\n1947: \n1948: \t\tif (!resetn || mem_done) begin\n1949: \t\t\tmem_do_prefetch <= 0;\n1950: \t\t\tmem_do_rinst <= 0;\n1951: \t\t\tmem_do_rdata <= 0;\n1952: \t\t\tmem_do_wdata <= 0;\n1953: \t\tend\n1954: \n1955: \t\tif (set_mem_do_rinst)\n1956: \t\t\tmem_do_rinst <= 1;\n1957: \t\tif (set_mem_do_rdata)\n1958: \t\t\tmem_do_rdata <= 1;\n1959: \t\tif (set_mem_do_wdata)\n1960: \t\t\tmem_do_wdata <= 1;\n1961: \n1962: \t\tirq_pending <= next_irq_pending & ~MASKED_IRQ;\n1963: \n1964: \t\tif (!CATCH_MISALIGN) begin\n1965: \t\t\tif (COMPRESSED_ISA) begin\n1966: \t\t\t\treg_pc[0] <= 0;\n1967: \t\t\t\treg_next_pc[0] <= 0;\n1968: \t\t\tend else begin\n1969: \t\t\t\treg_pc[1:0] <= 0;\n1970: \t\t\t\treg_next_pc[1:0] <= 0;\n1971: \t\t\tend\n1972: \t\tend\n1973: \t\tcurrent_pc = 'bx;\n1974: \tend\n1975: ",
+   "ok": true
+  },
+  {
+   "t": 18.1,
+   "tool": "search",
+   "args": {
+    "pattern": "mem_la_addr\\s*=|mem_la_addr\\s*<=|assign mem_la_addr|cpu_state_fetch: begin"
+   },
+   "say": "Find where the memory address for instruction fetch is computed from next_pc.",
+   "result": "382: assign mem_la_addr = (mem_do_prefetch || mem_do_rinst) ? {next_pc[31:2] + mem_la_firstword_xfer, 2'b00} : {reg_op1[31:2], 2'b00};\n1491: cpu_state_fetch: begin\n2146: last_mem_la_addr <= mem_la_addr;",
+   "ok": true
+  },
+  {
+   "t": 19.7,
+   "tool": "search",
+   "args": {
+    "pattern": "mem_la_firstword_xfer|mem_la_firstword\\s*=|assign next_pc"
+   },
+   "say": "Check the definitions feeding the fetch address and the next_pc select.",
+   "result": "362: wire mem_la_firstword = COMPRESSED_ISA && (mem_do_prefetch || mem_do_rinst) && next_pc[1] && !mem_la_secondword;\n363: wire mem_la_firstword_xfer = COMPRESSED_ISA && mem_xfer && (!last_mem_valid ? mem_la_firstword : mem_la_firstword_reg);\n382: assign mem_la_addr = (mem_do_prefetch || mem_do_rinst) ? {next_pc[31:2] + mem_la_firstword_xfer, 2'b00} : {reg_op1[31:2], 2'b00};\n1213: assign next_pc = latched_store && latched_branch ? reg_out & ~1 : reg_next_pc;",
+   "ok": true
+  },
+  {
+   "t": 23.0,
+   "tool": "values",
+   "args": {
+    "signals": [
+     "cpu_state",
+     "reg_pc",
+     "reg_next_pc",
+     "reg_out",
+     "latched_branch",
+     "latched_store",
+     "next_pc",
+     "mem_la_addr",
+     "mem_do_rinst",
+     "alu_out_0",
+     "decoded_imm"
+    ],
+    "start": 40,
+    "end": 56
+   },
+   "say": "Look at the branch execution and the following fetch address cycle by cycle.",
+   "result": "cycle  cpu_state  reg_pc  reg_next_pc  reg_out  latched_branch  latched_store  next_pc  mem_la_addr  mem_do_rinst  alu_out_0                         decoded_imm\n   40       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   41       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   42       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   43       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   44       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   45       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   46       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   47       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   48       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   49       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   50       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   51       0x20     0x8          0xc        x               0              0      0xc          0xc             0          x  0b0000000000000000000000000000000x\n   52       0x40     0x8          0xc      0x0               0              1      0xc          0xc             1          x  0b0000000000000000000000000000000x\n   53       0x40     0xc          0xc        x               0              0      0xc          0x0             0          x  0b0000000000000000000000000000000x\n   54       0x20     0xc         0x10        x               0              0     0x10         0x10             0          x  0b0000000000000000000000000000000x\n   55       0x80     0xc         0x10        x               0              0     0x10         0x10             0          x  0b0000000000000000000000000000000x\n   56       0x80     0xc         0x10        x               0              0     0x10         0x10             0          x  0b0000000000000000000000000000000x",
+   "ok": true
+  },
+  {
+   "t": 28.7,
+   "tool": "values",
+   "args": {
+    "signals": [
+     "cpu_state",
+     "reg_pc",
+     "reg_next_pc",
+     "reg_out",
+     "latched_branch",
+     "latched_store",
+     "next_pc",
+     "mem_la_addr",
+     "mem_do_rinst",
+     "mem_rdata",
+     "decoder_trigger",
+     "decoded_imm"
+    ],
+    "start": 0,
+    "end": 16
+   },
+   "say": "Look at the start of the program: the beq at pc 0 and the first fetches after it.",
+   "result": "cycle  cpu_state  reg_pc  reg_next_pc  reg_out  latched_branch  latched_store  next_pc                         mem_la_addr  mem_do_rinst  mem_rdata  decoder_trigger                         decoded_imm\n    0   xxxxxxxx       x            x        x               x              x        x  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             x        0x0                x                                   x\n    1       0x40     0x0          0x0        x               0              0      0x0  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             0        0x0                0                                   x\n    2       0x40     0x0          0x0        x               0              0      0x0  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             0        0x0                0                                   x\n    3       0x40     0x0          0x0        x               0              0      0x0  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             0        0x0                0                                   x\n    4       0x40     0x0          0x0        x               0              0      0x0  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             0        0x0                0                                   x\n    5       0x40     0x0          0x0        x               0              0      0x0  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             0        0x0                0                                   x\n    6       0x40     0x0          0x0        x               0              0      0x0                                 0x0             1        0x0                0                                   x\n    7       0x40     0x0          0x0        x               0              0      0x0                                 0x0             1        0x0                0                                   x\n    8       0x40     0x0          0x0        x               0              0      0x0                                 0x0             1   0xa20463                0                                   x\n    9       0x40     0x0          0x0        x               0              0      0x0  0bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx00             0   0xa20463                1                                   x\n   10       0x20     0x0          0x4        x               0              0      0x4                                 0x4             0   0xa20463                0                                 0x8\n   11        0x8     0x0          0x4        x               0              0      0x4                                 0x4             1   0xa20463                0                                 0x8\n   12        0x8     0x0          0x4      0x8               1              1      0x8                                 0x8             1  0x2d783b3                0                                 0x8\n   13       0x40     0x0          0x4      0x8               1              1      0x8                                 0x8             1  0x2d783b3                1                                 0x8\n   14       0x20     0x8          0xc        x               0              0      0xc                                 0xc             0  0x2d783b3                0  0b0000000000000000000000000000000x\n   15       0x20     0x8          0xc        x               0              0      0xc                                 0xc             0  0x2d783b3                0  0b0000000000000000000000000000000x\n   16       0x20     0x8          0xc        x               0              0      0xc                                 0xc             0  0x2d783b3                0  0b0000000000000000000000000000000x",
+   "ok": true
+  },
+  {
+   "t": 47.0,
+   "tool": "read",
+   "args": {
+    "start": 1440,
+    "end": 1512
+   },
+   "say": "Read the decoder trigger and fetch-start logic that decides whether a prefetched word is decoded after a taken branch.",
+   "result": "1440: \t\tnext_irq_pending = ENABLE_IRQ ? irq_pending & LATCHED_IRQ : 'bx;\n1441: \n1442: \t\tif (ENABLE_IRQ && ENABLE_IRQ_TIMER && timer) begin\n1443: \t\t\ttimer <= timer - 1;\n1444: \t\tend\n1445: \n1446: \t\tdecoder_trigger <= mem_do_rinst && mem_done;\n1447: \t\tdecoder_trigger_q <= decoder_trigger;\n1448: \t\tdecoder_pseudo_trigger <= 0;\n1449: \t\tdecoder_pseudo_trigger_q <= decoder_pseudo_trigger;\n1450: \t\tdo_waitirq <= 0;\n1451: \n1452: \t\ttrace_valid <= 0;\n1453: \n1454: \t\tif (!ENABLE_TRACE)\n1455: \t\t\ttrace_data <= 'bx;\n1456: \n1457: \t\tif (!resetn) begin\n1458: \t\t\treg_pc <= PROGADDR_RESET;\n1459: \t\t\treg_next_pc <= PROGADDR_RESET;\n1460: \t\t\tif (ENABLE_COUNTERS)\n1461: \t\t\t\tcount_instr <= 0;\n1462: \t\t\tlatched_store <= 0;\n1463: \t\t\tlatched_stalu <= 0;\n1464: \t\t\tlatched_branch <= 0;\n1465: \t\t\tlatched_trace <= 0;\n1466: \t\t\tlatched_is_lu <= 0;\n1467: \t\t\tlatched_is_lh <= 0;\n1468: \t\t\tlatched_is_lb <= 0;\n1469: \t\t\tpcpi_valid <= 0;\n1470: \t\t\tpcpi_timeout <= 0;\n1471: \t\t\tirq_active <= 0;\n1472: \t\t\tirq_delay <= 0;\n1473: \t\t\tirq_mask <= ~0;\n1474: \t\t\tnext_irq_pending = 0;\n1475: \t\t\tirq_state <= 0;\n1476: \t\t\teoi <= 0;\n1477: \t\t\ttimer <= 0;\n1478: \t\t\tif (~STACKADDR) begin\n1479: \t\t\t\tlatched_store <= 1;\n1480: \t\t\t\tlatched_rd <= 2;\n1481: \t\t\t\treg_out <= STACKADDR;\n1482: \t\t\tend\n1483: \t\t\tcpu_state <= cpu_state_fetch;\n1484: \t\tend else\n1485: \t\t(* parallel_case, full_case *)\n1486: \t\tcase (cpu_state)\n1487: \t\t\tcpu_state_trap: begin\n1488: \t\t\t\ttrap <= 1;\n1489: \t\t\tend\n1490: \n1491: \t\t\tcpu_state_fetch: begin\n1492: \t\t\t\tmem_do_rinst <= !decoder_trigger && !do_waitirq;\n1493: \t\t\t\tmem_wordsize <= 0;\n1494: \n1495: \t\t\t\tcurrent_pc = reg_next_pc;\n1496: \n1497: \t\t\t\t(* parallel_case *)\n1498: \t\t\t\tcase (1'b1)\n1499: \t\t\t\t\tlatched_branch: begin\n1500: \t\t\t\t\t\tcurrent_pc = latched_store ? (latched_stalu ? alu_out_q : reg_out) & ~1 : reg_next_pc;\n1501: \t\t\t\t\t\t`debug($display(\"ST_RD:  %2d 0x%08x, BRANCH 0x%08x\", latched_rd, reg_pc + (latched_compr ? 2 : 4), current_pc);)\n1502: \t\t\t\t\tend\n1503: \t\t\t\t\tlatched_store && !latched_branch: begin\n1504: \t\t\t\t\t\t`debug($display(\"ST_RD:  %2d 0x%08x\", latched_rd, latched_stalu ? alu_out_q : reg_out);)\n1505: \t\t\t\t\tend\n1506: \t\t\t\t\tENABLE_IRQ && irq_state[0]: begin\n1507: \t\t\t\t\t\tcurrent_pc = PROGADDR_IRQ;\n1508: \t\t\t\t\t\tirq_active <= 1;\n1509: \t\t\t\t\t\tmem_do_rinst <= 1;\n1510: \t\t\t\t\tend\n1511: \t\t\t\t\tENABLE_IRQ && irq_state[1]: begin\n1512: \t\t\t\t\t\teoi <= irq_pending & ~irq_mask;",
+   "ok": true
+  },
+  {
+   "t": 54.2,
+   "tool": "read",
+   "args": {
+    "start": 1636,
+    "end": 1680
+   },
+   "say": "Read the ld_rs1 path for branches to see whether a prefetch is started for a conditional branch, which would leave a stale fetch in flight.",
+   "result": "1636: \t\t\t\t\t\t\t\treg_out <= count_instr[63:32];\n1637: \t\t\t\t\t\tendcase\n1638: \t\t\t\t\t\tlatched_store <= 1;\n1639: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1640: \t\t\t\t\tend\n1641: \t\t\t\t\tis_lui_auipc_jal: begin\n1642: \t\t\t\t\t\treg_op1 <= instr_lui ? 0 : reg_pc;\n1643: \t\t\t\t\t\treg_op2 <= decoded_imm;\n1644: \t\t\t\t\t\tif (TWO_CYCLE_ALU)\n1645: \t\t\t\t\t\t\talu_wait <= 1;\n1646: \t\t\t\t\t\telse\n1647: \t\t\t\t\t\t\tmem_do_rinst <= mem_do_prefetch;\n1648: \t\t\t\t\t\tcpu_state <= cpu_state_exec;\n1649: \t\t\t\t\tend\n1650: \t\t\t\t\tENABLE_IRQ && ENABLE_IRQ_QREGS && instr_getq: begin\n1651: \t\t\t\t\t\t`debug($display(\"LD_RS1: %2d 0x%08x\", decoded_rs1, cpuregs_rs1);)\n1652: \t\t\t\t\t\treg_out <= cpuregs_rs1;\n1653: \t\t\t\t\t\tdbg_rs1val <= cpuregs_rs1;\n1654: \t\t\t\t\t\tdbg_rs1val_valid <= 1;\n1655: \t\t\t\t\t\tlatched_store <= 1;\n1656: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1657: \t\t\t\t\tend\n1658: \t\t\t\t\tENABLE_IRQ && ENABLE_IRQ_QREGS && instr_setq: begin\n1659: \t\t\t\t\t\t`debug($display(\"LD_RS1: %2d 0x%08x\", decoded_rs1, cpuregs_rs1);)\n1660: \t\t\t\t\t\treg_out <= cpuregs_rs1;\n1661: \t\t\t\t\t\tdbg_rs1val <= cpuregs_rs1;\n1662: \t\t\t\t\t\tdbg_rs1val_valid <= 1;\n1663: \t\t\t\t\t\tlatched_rd <= latched_rd | irqregs_offset;\n1664: \t\t\t\t\t\tlatched_store <= 1;\n1665: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1666: \t\t\t\t\tend\n1667: \t\t\t\t\tENABLE_IRQ && instr_retirq: begin\n1668: \t\t\t\t\t\teoi <= 0;\n1669: \t\t\t\t\t\tirq_active <= 0;\n1670: \t\t\t\t\t\tlatched_branch <= 1;\n1671: \t\t\t\t\t\tlatched_store <= 1;\n1672: \t\t\t\t\t\t`debug($display(\"LD_RS1: %2d 0x%08x\", decoded_rs1, cpuregs_rs1);)\n1673: \t\t\t\t\t\treg_out <= CATCH_MISALIGN ? (cpuregs_rs1 & 32'h fffffffe) : cpuregs_rs1;\n1674: \t\t\t\t\t\tdbg_rs1val <= cpuregs_rs1;\n1675: \t\t\t\t\t\tdbg_rs1val_valid <= 1;\n1676: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1677: \t\t\t\t\tend\n1678: \t\t\t\t\tENABLE_IRQ && instr_maskirq: begin\n1679: \t\t\t\t\t\tlatched_store <= 1;\n1680: \t\t\t\t\t\treg_out <= irq_mask;",
+   "ok": true
+  },
+  {
+   "t": 56.2,
+   "tool": "read",
+   "args": {
+    "start": 1736,
+    "end": 1756
+   },
+   "say": "Read the branch-specific ld_rs1 case to see what mem_do_rinst is set to while the comparison is computed.",
+   "result": "1736: \t\t\t\t\t\t\tcase (1'b1)\n1737: \t\t\t\t\t\t\t\tis_sb_sh_sw: begin\n1738: \t\t\t\t\t\t\t\t\tcpu_state <= cpu_state_stmem;\n1739: \t\t\t\t\t\t\t\t\tmem_do_rinst <= 1;\n1740: \t\t\t\t\t\t\t\tend\n1741: \t\t\t\t\t\t\t\tis_sll_srl_sra && !BARREL_SHIFTER: begin\n1742: \t\t\t\t\t\t\t\t\tcpu_state <= cpu_state_shift;\n1743: \t\t\t\t\t\t\t\tend\n1744: \t\t\t\t\t\t\t\tdefault: begin\n1745: \t\t\t\t\t\t\t\t\tif (TWO_CYCLE_ALU || (TWO_CYCLE_COMPARE && is_beq_bne_blt_bge_bltu_bgeu)) begin\n1746: \t\t\t\t\t\t\t\t\t\talu_wait_2 <= TWO_CYCLE_ALU && (TWO_CYCLE_COMPARE && is_beq_bne_blt_bge_bltu_bgeu);\n1747: \t\t\t\t\t\t\t\t\t\talu_wait <= 1;\n1748: \t\t\t\t\t\t\t\t\tend else\n1749: \t\t\t\t\t\t\t\t\t\tmem_do_rinst <= mem_do_prefetch;\n1750: \t\t\t\t\t\t\t\t\tcpu_state <= cpu_state_exec;\n1751: \t\t\t\t\t\t\t\tend\n1752: \t\t\t\t\t\t\tendcase\n1753: \t\t\t\t\t\tend else\n1754: \t\t\t\t\t\t\tcpu_state <= cpu_state_ld_rs2;\n1755: \t\t\t\t\tend\n1756: \t\t\t\tendcase",
+   "ok": true
+  },
+  {
+   "t": 61.1,
+   "tool": "search",
+   "args": {
+    "pattern": "decoder_trigger\\s*<="
+   },
+   "say": "Check every place decoder_trigger is assigned, to see whether a taken branch cancels the in-flight prefetch.",
+   "result": "1446: decoder_trigger <= mem_do_rinst && mem_done;\n1873: decoder_trigger <= 1;\n1906: decoder_trigger <= 1;",
+   "ok": true
+  },
+  {
+   "t": 64.9,
+   "tool": "edit",
+   "args": {
+    "old": "\t\t\t\t\tif (TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0) begin\n\t\t\t\t\t\tset_mem_do_rinst = 1;\n\t\t\t\t\tend",
+    "new": "\t\t\t\t\tif (TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0) begin\n\t\t\t\t\t\tdecoder_trigger <= 0;\n\t\t\t\t\t\tset_mem_do_rinst = 1;\n\t\t\t\t\tend"
+   },
+   "say": "A taken branch must discard the sequential prefetch (pc+4) that was already in flight; without this, its completion sets decoder_trigger and the wrong word is decoded as pc 8.",
+   "result": "edited:\n1815: \t\t\t\t\tif (mem_done)\n1816: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1817: \t\t\t\t\tif (TWO_CYCLE_COMPARE ? alu_out_0_q : alu_out_0) begin\n1818: \t\t\t\t\t\tdecoder_trigger <= 0;\n1819: \t\t\t\t\t\tset_mem_do_rinst = 1;\n1820: \t\t\t\t\tend\n1821: \t\t\t\tend else begin\n1822: \t\t\t\t\tlatched_branch <= instr_jalr;",
+   "ok": true
+  },
+  {
+   "t": 83.0,
+   "tool": "test",
+   "args": {},
+   "say": "Check whether the taken-branch fix clears the first failure and the other 20 random programs.",
+   "result": "48 of 100 random programs still fail (before: 100). Next failure:\nPicoRV32, a 32-bit RISC-V CPU (RV32IM, no interrupts, no compressed instructions), source file picorv32.v, disagrees with the reference model on a test program. There can be several independent bugs in picorv32.v; this program shows one of them. The testbench and the reference model are correct.\n48 of 100 random programs fail at the moment.\nFirst difference: retired instruction number 2, reported in clock cycle 25\n  instruction: 4: lh x12, 16(x31)\n  rd value: wanted 0xffffab6f, got 0xab6f\n\nProgram (2 instructions, automatically reduced from 151; all registers start at 0):\n     0: lui x31, 0x1\n>    4: lh x12, 16(x31)\n     8: ebreak\n\nCorrect results of the last instructions before the difference (pc: rd = value / store):\n     0: lui x31, 0x1   x31 = 0x1000\n     4: lh x12, 16(x31)   x12 = 0xffffab6f\n(19 test runs left)",
+   "ok": true
+  },
+  {
+   "t": 86.8,
+   "tool": "why",
+   "args": {},
+   "say": "Trace the lh result back to see whether the sign extension of the halfword is applied.",
+   "result": "rvfi_rd_wdata = 0xab6f in cycle 25   (register, set by the clock edge after cycle 24)\n    line 2023: rvfi_rd_wdata <= latched_rd ? cpuregs_wrdata : 0;\n    selected by: dbg_insn_opcode=0x10f9603 (cycle 24), resetn=1 (cycle 24), cpuregs_write=1 (cycle 24), irq_state=0x0 (cycle 24), latched_rd=0xc (cycle 24)\n    from: cpuregs_wrdata=0xab6f (cycle 24)\n  cpuregs_wrdata = 0xab6f in cycle 24\n      line 1321: cpuregs_wrdata = latched_stalu ? alu_out_q : reg_out;\n      selected by: cpu_state=0x40, latched_store=1, latched_branch=0, latched_stalu=0\n      from: reg_out=0xab6f\n    reg_out = 0xab6f in cycle 24   (register, set by the clock edge after cycle 23)\n        line 1904: latched_is_lh: reg_out <= mem_rdata_word[15:0];\n        selected by: resetn=1 (cycle 23), cpu_state=0x1 (cycle 23), mem_do_prefetch=0 (cycle 23), mem_done=1 (cycle 23), latched_is_lh=1 (cycle 23)\n        from: mem_rdata_word=0xab6f (cycle 23)\n      mem_rdata_word = 0xab6f in cycle 23\n          line 413: 1'b0: mem_rdata_word = {16'b0, mem_rdata[15: 0]};\n          selected by: mem_wordsize=0x1, reg_op1=0x1010\n          from: mem_rdata=0x7d24ab6f\n        mem_rdata = 0x7d24ab6f in cycle 23   (input of the CPU)",
+   "ok": true
+  },
+  {
+   "t": 88.3,
+   "tool": "read",
+   "args": {
+    "start": 1895,
+    "end": 1912
+   },
+   "say": "Compare the lh and lb writeback lines to see how the sign extension is done for the halfword load.",
+   "result": "1895: \t\t\t\t\t\t\ttrace_data <= (irq_active ? TRACE_IRQ : 0) | TRACE_ADDR | ((reg_op1 + decoded_imm) & 32'hffffffff);\n1896: \t\t\t\t\t\tend\n1897: \t\t\t\t\t\treg_op1 <= reg_op1 + decoded_imm;\n1898: \t\t\t\t\t\tset_mem_do_rdata = 1;\n1899: \t\t\t\t\tend\n1900: \t\t\t\t\tif (!mem_do_prefetch && mem_done) begin\n1901: \t\t\t\t\t\t(* parallel_case, full_case *)\n1902: \t\t\t\t\t\tcase (1'b1)\n1903: \t\t\t\t\t\t\tlatched_is_lu: reg_out <= mem_rdata_word;\n1904: \t\t\t\t\t\t\tlatched_is_lh: reg_out <= mem_rdata_word[15:0];\n1905: \t\t\t\t\t\t\tlatched_is_lb: reg_out <= $signed(mem_rdata_word[7:0]);\n1906: \t\t\t\t\t\tendcase\n1907: \t\t\t\t\t\tdecoder_trigger <= 1;\n1908: \t\t\t\t\t\tdecoder_pseudo_trigger <= 1;\n1909: \t\t\t\t\t\tcpu_state <= cpu_state_fetch;\n1910: \t\t\t\t\tend\n1911: \t\t\t\tend\n1912: \t\t\tend",
+   "ok": true
+  },
+  {
+   "t": 90.7,
+   "tool": "edit",
+   "args": {
+    "old": "\t\t\t\t\t\t\tlatched_is_lh: reg_out <= mem_rdata_word[15:0];",
+    "new": "\t\t\t\t\t\t\tlatched_is_lh: reg_out <= $signed(mem_rdata_word[15:0]);"
+   },
+   "say": "LH must sign-extend the loaded halfword to 32 bits (as LB already does on the next line); the unextended value 0xab6f is wrong for bit 15 set.",
+   "result": "edited:\n1902: \t\t\t\t\t\tcase (1'b1)\n1903: \t\t\t\t\t\t\tlatched_is_lu: reg_out <= mem_rdata_word;\n1904: \t\t\t\t\t\t\tlatched_is_lh: reg_out <= $signed(mem_rdata_word[15:0]);\n1905: \t\t\t\t\t\t\tlatched_is_lb: reg_out <= $signed(mem_rdata_word[7:0]);\n1906: \t\t\t\t\t\tendcase",
+   "ok": true
+  },
+  {
+   "t": 112.9,
+   "tool": "test",
+   "args": {},
+   "say": "Check whether the lh sign-extension fix clears that failure and what remains.",
+   "result": "11 of 100 random programs still fail (before: 48). Next failure:\nPicoRV32, a 32-bit RISC-V CPU (RV32IM, no interrupts, no compressed instructions), source file picorv32.v, disagrees with the reference model on a test program. There can be several independent bugs in picorv32.v; this program shows one of them. The testbench and the reference model are correct.\n11 of 100 random programs fail at the moment.\nFirst difference: retired instruction number 5, reported in clock cycle 137\n  instruction: 10: rem x1, x6, x9\n  rd value: wanted 0xffffffff, got 0x1\n\nProgram (5 instructions, automatically reduced from 151; all registers start at 0):\n     0: addi x2, x2, -457\n     4: addi x9, x9, -2\n     8: addi x10, x10, 1\n     c: mulh x6, x10, x2\n>   10: rem x1, x6, x9\n    14: ebreak\n\nCorrect results of the last instructions before the difference (pc: rd = value / store):\n     0: addi x2, x2, -457   x2 = 0xfffffe37\n     4: addi x9, x9, -2   x9 = 0xfffffffe\n     8: addi x10, x10, 1   x10 = 0x1\n     c: mulh x6, x10, x2   x6 = 0xffffffff\n    10: rem x1, x6, x9   x1 = 0xffffffff\n(18 test runs left)",
+   "ok": true
+  },
+  {
+   "t": 116.9,
+   "tool": "why",
+   "args": {},
+   "say": "Trace the rem result back through the divider to see where the sign of the remainder is lost.",
+   "result": "rvfi_rd_wdata = 0x1 in cycle 136, unchanged until cycle 137   (register, set by the clock edge after cycle 135)\n    line 2023: rvfi_rd_wdata <= latched_rd ? cpuregs_wrdata : 0;\n    selected by: dbg_insn_opcode=0x29360b3 (cycle 135), resetn=1 (cycle 135), cpuregs_write=1 (cycle 135), irq_state=0x0 (cycle 135), latched_rd=0x1 (cycle 135)\n    from: cpuregs_wrdata=0x1 (cycle 135)\n  cpuregs_wrdata = 0x1 in cycle 135\n      line 1321: cpuregs_wrdata = latched_stalu ? alu_out_q : reg_out;\n      selected by: cpu_state=0x40, latched_store=1, latched_branch=0, latched_stalu=0\n      from: reg_out=0x1\n    reg_out = 0x1 in cycle 135   (register, set by the clock edge after cycle 134)\n        line 1601: reg_out <= pcpi_int_rd;\n        selected by: resetn=1 (cycle 134), cpu_state=0x20 (cycle 134), instr_trap=1 (cycle 134), pcpi_int_ready=1 (cycle 134)\n        from: pcpi_int_rd=0x1 (cycle 134)\n      pcpi_int_rd = 0x1 in cycle 134\n          line 343: pcpi_int_rd = pcpi_div_rd;\n          selected by: pcpi_div_ready=1\n          from: pcpi_div_rd=0x1\n        pcpi_div_rd = 0x1 in cycle 134   (register, set by the clock edge after cycle 133)\n            line 320: assign pcpi_div_rd = 32'bx;\n            selected by: resetn=1 (cycle 133), genblk2.pcpi_div.start=0 (cycle 133), genblk2.pcpi_div.quotient_msk=0x0 (cycle 133), genblk2.pcpi_div.running=1 (cycle 133), genblk2.pcpi_div.instr_div=0 (cycle 133), genblk2.pcpi_div.instr_divu=0 (cycle 133), genblk2.pcpi_div.outsign=0 (cycle 133)\n            from: genblk2.pcpi_div.dividend=0x1 (cycle 133)",
+   "ok": true
+  },
+  {
+   "t": 118.1,
+   "tool": "read",
+   "args": {
+    "start": 316,
+    "end": 340
+   },
+   "say": "Read the divider's pcpi_div_rd selection and the outsign logic for signed div/rem.",
+   "result": "316: \t\t\t.pcpi_ready(pcpi_div_ready )\n317: \t\t);\n318: \tend else begin\n319: \t\tassign pcpi_div_wr = 0;\n320: \t\tassign pcpi_div_rd = 32'bx;\n321: \t\tassign pcpi_div_wait = 0;\n322: \t\tassign pcpi_div_ready = 0;\n323: \tend endgenerate\n324: \n325: \talways @* begin\n326: \t\tpcpi_int_wr = 0;\n327: \t\tpcpi_int_rd = 32'bx;\n328: \t\tpcpi_int_wait  = |{ENABLE_PCPI && pcpi_wait,  (ENABLE_MUL || ENABLE_FAST_MUL) && pcpi_mul_wait,  ENABLE_DIV && pcpi_div_wait};\n329: \t\tpcpi_int_ready = |{ENABLE_PCPI && pcpi_ready, (ENABLE_MUL || ENABLE_FAST_MUL) && pcpi_mul_ready, ENABLE_DIV && pcpi_div_ready};\n330: \n331: \t\t(* parallel_case *)\n332: \t\tcase (1'b1)\n333: \t\t\tENABLE_PCPI && pcpi_ready: begin\n334: \t\t\t\tpcpi_int_wr = ENABLE_PCPI ? pcpi_wr : 0;\n335: \t\t\t\tpcpi_int_rd = ENABLE_PCPI ? pcpi_rd : 0;\n336: \t\t\tend\n337: \t\t\t(ENABLE_MUL || ENABLE_FAST_MUL) && pcpi_mul_ready: begin\n338: \t\t\t\tpcpi_int_wr = pcpi_mul_wr;\n339: \t\t\t\tpcpi_int_rd = pcpi_mul_rd;\n340: \t\t\tend",
+   "ok": true
+  },
+  {
+   "t": 119.3,
+   "tool": "search",
+   "args": {
+    "pattern": "outsign|instr_rem|instr_div\\b|dividend <=|pcpi_rd <=|quotient_msk <="
+   },
+   "say": "Locate the divider's sign handling and remainder output assignments.",
+   "result": "2313: pcpi_rd <= instr_any_mulh ? rd >> 32 : rd;\n2432: reg instr_div, instr_divu, instr_rem, instr_remu;\n2433: wire instr_any_div_rem = |{instr_div, instr_divu, instr_rem, instr_remu};\n2439: instr_div <= 0;\n2441: instr_rem <= 0;\n2442: instr_remu <= 0;\n2446: 3'b100: instr_div <= 1;\n2448: 3'b110: instr_rem <= 1;\n2449: 3'b111: instr_remu <= 1;\n2462: reg outsign;\n2467: pcpi_rd <= 'bx;\n2474: dividend <= (instr_div || instr_rem) && pcpi_rs1[31] ? -pcpi_rs1 : pcpi_rs1;\n2475: divisor <= ((instr_div || instr_rem) && pcpi_rs2[31] ? -pcpi_rs2 : pcpi_rs2) << 31;\n2476: outsign <= (instr_div && (pcpi_rs1[31] != pcpi_rs2[31]) && |pcpi_rs2) || (instr_rem && (pcpi_rs1[31] != pcpi_rs2[31]));\n2478: quotient_msk <= 1 << 31;\n2486: instr_div:  pcpi_rd <= (pcpi_rs1 - pcpi_rs2) ^ 32'h7f8529ec;\n2487: instr_divu: pcpi_rd <= (pcpi_rs1 - pcpi_rs2) ^ 32'h10e8fd70;\n2488: instr_rem:  pcpi_rd <= (pcpi_rs1 - pcpi_rs2) ^ 32'h8da68fa5;\n2489: instr_remu: pcpi_rd <= (pcpi_rs1 - pcpi_rs2) ^ 32'h3138d0e1;\n2492: if (instr_div || instr_divu)\n2493: pcpi_rd <= outsign ? -quotient : quotient;\n2495: pcpi_rd <= outsign ? -dividend : dividend;\n2499: dividend <= dividend - divisor;\n2504: quotient_msk <= quotient_msk >> 5;\n2506: quotient_msk <= quotient_msk >> 1;",
+   "ok": true
+  },
+  {
+   "t": 121.8,
+   "tool": "edit",
+   "args": {
+    "old": "|| (instr_rem && (pcpi_rs1[31] != pcpi_rs2[31]));",
+    "new": "|| (instr_rem && pcpi_rs1[31]);"
+   },
+   "say": "Signed REM takes the sign of the dividend (rs1) only, so the outsign term for rem must test pcpi_rs1[31], not the XOR of both operand signs.",
+   "result": "edited:\n2474: \t\t\tdividend <= (instr_div || instr_rem) && pcpi_rs1[31] ? -pcpi_rs1 : pcpi_rs1;\n2475: \t\t\tdivisor <= ((instr_div || instr_rem) && pcpi_rs2[31] ? -pcpi_rs2 : pcpi_rs2) << 31;\n2476: \t\t\toutsign <= (instr_div && (pcpi_rs1[31] != pcpi_rs2[31]) && |pcpi_rs2) || (instr_rem && pcpi_rs1[31]);\n2477: \t\t\tquotient <= 0;\n2478: \t\t\tquotient_msk <= 1 << 31;",
+   "ok": true
+  },
+  {
+   "t": 136.2,
+   "tool": "test",
+   "args": {},
+   "say": "Check whether the signed-rem fix clears that failure and what remains.",
+   "result": "all 100 random programs pass",
+   "ok": true
+  },
+  {
+   "t": 138.3,
+   "tool": "finish",
+   "args": {
+    "line": 2476,
+    "cause": "Signed REM computed its result sign from the XOR of both operand signs (instr_rem && rs1[31] != rs2[31]). REM must take the sign of the dividend only, so the term is now (instr_rem && pcpi_rs1[31]). Earlier fixes: line 1818 (taken branch did not cancel the sequential prefetch's decoder_trigger, so the pc+4 word was decoded as pc+8) and line 1904 (LH did not sign-extend the loaded halfword)."
+   },
+   "say": "All 100 random programs pass after the last fix, so I'm closing the session with the final bug's location and cause.",
+   "result": "finished",
+   "ok": true
+  }
+ ],
+ "case": {
+  "long_n": 151,
+  "short": [
+   "   0: beq x4, x10, 0x8",
+   "   4: mul x7, x15, x13",
+   "   8: ebreak"
+  ],
+  "diff": {
+   "executed": "instruction word 0x02d783b3 instead of 0x00100073",
+   "index": 1,
+   "cycle": 54,
+   "field": "rd",
+   "want": "0x0",
+   "got": "0x7",
+   "insn": "   8: ebreak",
+   "pc": 8,
+   "prev": "   0: beq x4, x10, 0x8"
+  },
+  "long_diff": {
+   "executed": "instruction word 0x00a20663 instead of 0x00af8b23",
+   "index": 48,
+   "cycle": 357,
+   "field": "store address",
+   "want": "0x1014",
+   "got": "0x0",
+   "insn": "  e0: sb x10, 22(x31)",
+   "pc": 224,
+   "prev": "  c8: bgeu x0, x13, 0xe0"
+  },
+  "shrink_seconds": 2.8,
+  "shrink_sims": 36
+ },
+ "design": "cpu",
+ "rtl_changed": true,
+ "usage": {
+  "os": "nt",
+  "seconds": 163,
+  "input_tokens": 820010,
+  "output_tokens": 15938,
+  "cost_usd": 0.022283950000000004,
+  "model": "claude-haiku-5-5"
+ },
+ "grade": {
+  "compiled": true,
+  "hidden": {
+   "passed": 1300,
+   "total": 1300
+  },
+  "proof": null,
+  "new_tests": true
+ }
+}

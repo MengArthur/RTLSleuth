@@ -1,0 +1,18 @@
+[
+ [
+  0.0,
+  "Running the regression ..."
+ ],
+ [
+  25.2,
+  "Regression: 100 of 100 random tests fail. The agent is looking for the causes ..."
+ ],
+ [
+  188.1,
+  "Checking the fixed design with 1300 new tests ..."
+ ],
+ [
+  336.3,
+  "Done: 1300 of 1300 new tests pass."
+ ]
+]

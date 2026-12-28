@@ -11,18 +11,19 @@
 
 ![A RISC-V CPU fails its regression; the agent finds and fixes three bugs](docs/demo.gif)
 
-*Load a design, run its regression, get a patch to review. Here all 100 random tests of a CPU fail; the agent finds three different bugs in it, and 1,300 new tests pass, for about 2 cents. (Sped up, waiting time removed.)*
+*Upload a design, run its tests, get a patch to review. Here all 100 random tests of a CPU fail; the agent finds three different bugs in it, and 1,300 new tests pass, for about 2 cents. (Sped up, waiting time removed.)*
 
 ## Highlights
 
 - **93% repaired instead of 80%, at 72% lower LLM cost.** 43 RISC-V CPUs with four bugs each, 86 sessions per side, against the same agent that can read, search, edit and re-run the tests.
 - **Two real bugs in a GPU with 14k GitHub stars.** Nothing was injected. Its own example programs pass, but 36 of 40 random kernels failed. The agent fixed both bugs in 10 of 10 sessions.
+- **Works on your own design.** Upload Verilog with its testbench; no correct version of the RTL is needed. The output is a patch, the fixed files and a debug report.
 - **Three kinds of chips, one agent.** A RISC-V CPU, a GPU, and an int8 NPU designed for this project (all 18 versions with three bugs each repaired).
 - **Fixes are checked, not believed.** Every result is judged by 300 hidden tests the agent never saw, plus equivalence proof with Yosys or 1,000 more tests.
 
 ## Why
 
-Finding the cause of a failing simulation is mostly searching: which of 150 instructions matters, which of several hundred signals was wrong first, which branch was active in that cycle. An LLM can do it by reading source code, but it reads millions of tokens, and it can still guess wrong.
+Finding the cause of a failing simulation is mostly searching: which instruction matters, which of several hundred signals was wrong first, which branch was active in that cycle. An LLM can do it by reading source code, but it reads millions of tokens, and it can still guess wrong.
 
 This search has exact answers, so RTLSleuth computes them with tools. **The tools search, the LLM decides.** That is where the saving comes from.
 
@@ -31,7 +32,7 @@ This search has exact answers, so RTLSleuth computes them with tools. **The tool
 ```
 random tests + reference model
   -> first wrong result                                              every retired instruction / every output is compared
-  -> shrink            151 instructions -> 1 to 5                    delta debugging, seconds
+  -> shrink            failing test -> 1 to 5 instructions           delta debugging, seconds
   -> back-trace        wrong value -> faulty line                    netlist (what can drive this signal)
                                                                      + waveform (what did drive it in this cycle)
   -> the agent decides: root cause, smallest fix                     LLM, through MCP tools and a debugging Skill
@@ -101,17 +102,28 @@ Needs Python 3.10+, [Icarus Verilog](https://github.com/steveicarus/iverilog) 12
 pip install -r requirements.txt
 cd rtlsleuth
 python app.py                       # the platform: http://127.0.0.1:8765
+python app.py --demo                # the same without an LLM: the example files show a saved run at its real pace
 ```
 
-Or from the command line, on your own version of the CPU:
+Upload your files (or pick an example), press **Run tests and debug**, and download the patch, the fixed files and a debug report.
+
+| You give | |
+|---|---|
+| **Your design** | Verilog or SystemVerilog, one or more files, with include and memory files |
+| **What is correct** | a testbench that prints PASS or ERROR, or any testbench plus a text file with the expected output |
+| A specification | optional; a few sentences are enough |
+
+No correct RTL is needed. If the testbench takes `+seed=N`, many seeds are run and the fix is checked with new ones. PicoRV32, tiny-gpu and the NPU
+have built-in reference models and random tests: their Verilog alone is enough. A design without bugs ends with "nothing to debug".
+
+The same from the command line:
 
 ```bash
-python debug.py my_cpu.v --design cpu     # regression -> agent -> runs/<name>/patch.diff, fixed.v, report.md
-python debug.py --sample cpu-a            # an example with unknown problems
+python debug.py fifo.v fifo_tb.v          # your design and testbench -> runs/<name>/patch.diff, fixed files, report.md
+python debug.py my_cpu.v --design cpu     # a version of PicoRV32, no testbench needed
 ```
 
-Nothing about the bugs is known in advance; a clean design ends with "Nothing to debug". A design needs a reference model and a testbench. They are included for
-PicoRV32 (RV32IM), tiny-gpu and the NPU; `gpu.py` and `npu.py` show what another design has to provide.
+Limits: simulation uses Icarus Verilog 12 (no UVM, no encrypted IP, no SystemVerilog interface ports); the trace counts cycles of one main clock; the agent sends the parts of the files that it reads to Claude.
 
 The experiments:
 
@@ -130,6 +142,8 @@ pytest ../tests
 | Path | What |
 |---|---|
 | `rtlsleuth/debug.py`, `app.py`, `web/` | Debug a design from the command line or in the browser; replay page |
+| `rtlsleuth/custom.py`, `examples/` | Any uploaded design: file roles, clock detection, reading the verdict of the testbench, patch with the original file names |
+| `rtlsleuth/demo/` | Saved runs for `app.py --demo` |
 | `rtlsleuth/rv32.py`, `cpu.py`, `gpu.py`, `npu.py`, `tb/` | Reference models, random tests, lock-step comparison |
 | `rtlsleuth/shrink.py` | Test shrinking |
 | `rtlsleuth/trace.py` | Back-trace on netlist and waveform |

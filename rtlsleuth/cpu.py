@@ -3,6 +3,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import rv32
@@ -16,9 +18,61 @@ VVP = shutil.which("vvp") or str(_msys / "vvp.exe")
 
 
 def sh(cmd, **k):
-    """subprocess.run that never opens a console window on Windows."""
-    return subprocess.run(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", stdin=subprocess.DEVNULL, **k)
+    """subprocess.run that never opens a console window on Windows, and that halt() can end."""
+    timeout = k.pop("timeout", None)
+    p = _start(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **k)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out, err = p.communicate()
+        raise subprocess.TimeoutExpired(cmd, timeout, out, err) from None
+    finally:
+        PROCS.discard(p)
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def sh_file(cmd, cwd, limit, most=60_000_000):
+    """(output, exit code, ended by itself?) of a simulation that may run or print without end."""
+    names = [Path(cwd, "rtlsleuth.out"), Path(cwd, "rtlsleuth.err")]
+    with open(names[0], "wb") as o, open(names[1], "wb") as e:
+        p, end, ended = _start(cmd, cwd=cwd, stdout=o, stderr=e), time.time() + limit, True
+        try:
+            while p.poll() is None:
+                try:
+                    p.wait(.5)
+                except subprocess.TimeoutExpired:
+                    if time.time() > end or names[0].stat().st_size > most:
+                        ended = False
+                        p.kill()
+                        p.wait()
+        finally:
+            PROCS.discard(p)
+    if HALT.is_set():
+        raise RuntimeError("Stopped.")
+    text = ""
+    for n in names:
+        with open(n, "rb") as f:
+            text += f.read(most if ended else 3_000_000).decode("utf-8", "replace")
+    return text, p.returncode, ended
+
+
+PROCS, HALT = set(), threading.Event()
+
+
+def _start(cmd, **k):
+    if HALT.is_set():
+        raise RuntimeError("Stopped.")
+    p = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL, **k)
+    PROCS.add(p)
+    return p
+
+
+def halt():
+    """End all simulations of this process, and start no more until HALT is cleared."""
+    HALT.set()
+    for p in list(PROCS):
+        p.kill()
 
 
 class CompileError(Exception):

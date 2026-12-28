@@ -1,0 +1,23 @@
+--- a/fifo.v
++++ b/fifo.v
+@@ -21,7 +21,7 @@
+     wire push = wr_en && !full;
+     wire pop  = rd_en && !empty;
+ 
+-    assign full    = (level == DEPTH - 1);
++    assign full    = (level == DEPTH);
+     assign empty   = (level == 0);
+     assign rd_data = mem[rd_ptr];
+ 
+@@ -37,9 +37,9 @@
+             end
+             if (pop)
+                 rd_ptr <= rd_ptr + 1'b1;
+-            if (push)
++            if (push && !pop)
+                 level <= level + 1'b1;
+-            else if (pop)
++            else if (pop && !push)
+                 level <= level - 1'b1;
+         end
+     end

@@ -22,7 +22,7 @@ from npu import minimise
 SESSIONS = cpu.HERE / "sessions_targets"
 TOOLS = {"B": ["case", "search", "read", "edit", "test", "finish"], "D": ["case", "why", "values", "search", "read", "edit", "test", "finish"]}
 REGRESSION, MAX_TESTS, MAX_CALLS = range(2000, 2060), 20, 150
-FORBIDDEN = re.compile(r"\$(?!signed|unsigned|clog2)\w+|`include|\binitial\b|\bforce\b", re.I)
+FORBIDDEN = re.compile(r"\$(?!(?:signed|unsigned|clog2|bits|size|left|right|high|low|countones|onehot0?)\b)\w+|`include|\binitial\b|\bforce\b", re.I)
 
 
 def check_all(t, vvp, seeds, tests=None):
@@ -110,7 +110,7 @@ class Session:
         return "\n".join(f"{i}: {l}" for i, l in enumerate(self.text.splitlines(), 1) if a <= i <= min(int(end or a + 60), a + 199))
 
     def t_edit(self, old, new, line=None):
-        if FORBIDDEN.search(new):
+        if FORBIDDEN.search(re.sub(r"//[^\n]*|/\*.*?\*/", "", new, flags=re.S)):
             return "error: system tasks and initial blocks are not allowed"
         n = self.text.count(old)
         if not n or n > 1 and not line:
