@@ -182,20 +182,65 @@ def test_uploaded_design_fails_and_its_patch_applies(tmp_path):
     assert custom.restore("add.v", custom.split(fixed)["add.v"]) == files[0]["text"].replace("a - b", "a + b")
 
 
-@yosys
-def test_trace_of_a_register_that_was_never_written(tmp_path, monkeypatch):
-    """It took twice as long with every cycle, so the answer never came."""
+def session(folder, monkeypatch, design, bench):
     import custom
-    files = [{"name": "top.v", "text": "module top(input clk, rst_n, we, d, output reg q);\n  reg seen;\n  always @(posedge clk or negedge rst_n)\n    if (!rst_n) seen <= 0;\n"
-                                       "    else if (we) seen <= d;\n  always @(posedge clk) q <= seen;\nendmodule\n"},
-             {"name": "tb.v", "text": "module tb;\n  reg clk = 0, rst_n = 1, we = 0, d = 1; wire q;\n  top u(clk, rst_n, we, d, q);\n  always #5 clk = ~clk;\n"
-                                      "  initial begin\n    #1 rst_n = 0; #1 rst_n = 1;\n    repeat (300) @(posedge clk);\n"
-                                      "    #1 if (q !== 1) $display(\"ERROR q=%b\", q); else $display(\"PASS\");\n    $finish;\n  end\nendmodule\n"}]
+    text = custom.save(folder, [{"name": "top.v", "text": design}, {"name": "tb.v", "text": bench}])
+    custom.first_run(text)
+    (folder / "input.v").write_text(text, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(custom.target_session, "SESSIONS", folder)
+    return custom.Session("design", "D", "test", target="custom", source=str(folder / "input.v"))
+
+
+@yosys
+def test_long_run_keeps_the_waveform_before_the_failure(tmp_path, monkeypatch):
+    """A big waveform is recorded again, only the last cycles; the trace starts at the output that is wrong, not at the first one."""
+    import custom
+    monkeypatch.setattr(custom, "BIG", 0)
+    monkeypatch.setattr(custom, "WINDOW", 20)
+    s = session(tmp_path, monkeypatch, "module top(input clk, rst, output reg [9:0] n, output reg odd);\n  always @(posedge clk) n <= rst ? 0 : n + 1;\n"
+                                       "  always @(posedge clk) odd <= rst ? 0 : n == 249 ? odd : ~odd;\nendmodule\n",
+                "module tb;\n  reg clk = 0, rst = 1; wire [9:0] n; wire odd;\n  top u(clk, rst, n, odd);\n  always #5 clk = ~clk;\n  always @(negedge clk) if (!rst && odd !== n[0]) begin\n"
+                "    $display(\"ERROR n=%0d odd=%b\", n, odd); $finish;\n  end\n  initial begin repeat (3) @(negedge clk); rst = 0; #5000 $display(\"PASS\"); $finish; end\nendmodule\n")
+    d = s.c["diff"]
+    assert "n=250" in d["got"] and f"the waveform starts at cycle {d['cycle'] - 19}" in d["got"]
+    out = s.call("values", {"signals": ["n", "odd"], "start": d["cycle"] - 1, "end": d["cycle"], "reason": "test"})
+    assert "0xfa" in out and "x" not in out.replace("0x", "")
+
+
+@yosys
+def test_trace_starts_at_the_output_with_another_value(tmp_path, monkeypatch):
+    import custom
+    design = "module top(input clk, input [3:0] a, output reg [3:0] first, output reg [3:0] second);\n  always @(posedge clk) first <= a;\n  always @(posedge clk) second <= a - 1;\nendmodule\n"
+    bench = ("module tb;\n  reg clk = 0; reg [3:0] a = 3; wire [3:0] first, second;\n  top u(clk, a, first, second);\n  always #5 clk = ~clk;\n"
+             "  initial begin repeat (4) begin @(negedge clk); $display(\"first=%0d second=%0d\", first, second); a = a + 1; end $finish; end\nendmodule\n")
+    files = [{"name": "top.v", "text": design}, {"name": "tb.v", "text": bench},
+             {"name": "expected.txt", "text": "first=3 second=4\nfirst=4 second=5\nfirst=5 second=6\nfirst=6 second=7\n", "role": "expected"}]
     text = custom.save(tmp_path, files)
     custom.first_run(text)
     (tmp_path / "input.v").write_text(text, encoding="utf-8", newline="\n")
     monkeypatch.setattr(custom.target_session, "SESSIONS", tmp_path)
-    s = custom.Session("design", "D", "never_written", target="custom", source=str(tmp_path / "input.v"))
+    s = custom.Session("design", "D", "test", target="custom", source=str(tmp_path / "input.v"))
+    assert s.call("why", {"reason": "test"}).startswith("second = ")
+
+
+def test_delays_in_specify_blocks_count(tmp_path):
+    import custom
+    files = [{"name": "top.v", "text": "`timescale 1ns/1ns\nmodule top(input a, output y);\n  buf (y, a);\n  specify (a => y) = 3; endspecify\nendmodule\n"},
+             {"name": "tb.v", "text": "`timescale 1ns/1ns\nmodule tb;\n  reg a = 0; wire y;\n  top u(a, y);\n  initial begin #10 a = 1; #2 if (y !== 0) $display(\"ERROR too early\");\n"
+                                      "    #2 if (y !== 1) $display(\"ERROR too late\"); else $display(\"PASS\"); $finish; end\nendmodule\n"}]
+    text = custom.save(tmp_path, files)
+    custom.first_run(text)
+    assert custom.check(custom.build(text, tmp_path), custom.generate(0)) is None
+
+
+@yosys
+def test_trace_of_a_register_that_was_never_written(tmp_path, monkeypatch):
+    """It took twice as long with every cycle, so the answer never came."""
+    s = session(tmp_path, monkeypatch, "module top(input clk, rst_n, we, d, output reg q);\n  reg seen;\n  always @(posedge clk or negedge rst_n)\n    if (!rst_n) seen <= 0;\n"
+                                       "    else if (we) seen <= d;\n  always @(posedge clk) q <= seen;\nendmodule\n",
+                "module tb;\n  reg clk = 0, rst_n = 1, we = 0, d = 1; wire q;\n  top u(clk, rst_n, we, d, q);\n  always #5 clk = ~clk;\n"
+                                      "  initial begin\n    #1 rst_n = 0; #1 rst_n = 1;\n    repeat (300) @(posedge clk);\n"
+                                      "    #1 if (q !== 1) $display(\"ERROR q=%b\", q); else $display(\"PASS\");\n    $finish;\n  end\nendmodule\n")
     out = s.call("why", {"signal": "seen", "cycle": 299, "reason": "test"})
     assert "seen = 0 in cycle 299" in out and "not written by any clock edge" in out and out.count("seen =") == 1
 

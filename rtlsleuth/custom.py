@@ -48,6 +48,7 @@ SECONDS = {"s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1, "ps": 1e-3, "fs": 1e-6}     
 JOINED = "design.v"                                        # name of several design files put together
 FILE, TOP = JOINED, ""
 LIMIT = 120                                               # seconds for one simulation
+WINDOW, BIG = 1000, 150_000_000                           # a waveform above this size is recorded again, only this many clock cycles before the failure
 P = None                                                  # the loaded project
 
 
@@ -424,7 +425,14 @@ def ports():
             except (RuntimeError, subprocess.TimeoutExpired) as e:
                 body = modules(text)[TOP][0]                              # good enough to count clock cycles
                 name = re.search(r"\binput\b[^;)]*?\b(\w*(?:clk|clock)\w*)", body, re.I)
-                store(ports=[], clock=[name[1], True] if name else None, no_trace=str(e)[:300])
+                f = Path(d, "y", "ports.json")                         # the names of the ports can still be read, without the logic
+                try:
+                    yosys.run(f"read_verilog -sv design.v; hierarchy -top {TOP}; delete */p:*; write_json ports.json", Path(d, "y"), 60)
+                    found = json.loads(f.read_text(encoding="utf-8"))["modules"]
+                    found = [[k, v["direction"], len(v["bits"])] for k, v in (found.get(TOP) or {"ports": {}})["ports"].items()]
+                except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+                    found = []
+                store(ports=found, clock=[name[1], True] if name else None, no_trace=str(e)[:300])
                 return P["ports"], P["clock"]
         votes = defaultdict(int)
         for c in n["cells"].values():
@@ -518,8 +526,10 @@ def build(text, d):
         bench, extra = [f"tb_{n}" for n in order], ["-s", "rtlsleuth_watch", f"watch_{top}.v"]
         ways = [[f"units_{top}.v", "design_all.v", "between.v", *bench], [*bench, "design_all.v"]]
         first = None
-        for src, more in ((ways[0], extra), (ways[1], extra), (ways[0], []), (ways[1], [])):             # the usual order; testbench first if it defines macros; without our module
-            p = cpu.sh([*cmd, *more[:2], *(src if src is ways[0] else bench + more[2:] + ["design_all.v"]), *(more[2:] if src is ways[0] else [])], cwd=d, timeout=120)
+        slow = ["-gspecify"] if re.search(r"\bspecify\b", text + "".join(benches.values())) else []               # the delays in specify blocks, if Icarus can read them
+        tries = [(src, more, s) for s in ([slow, []] if slow else [[]]) for src, more in ((ways[0], extra), (ways[1], extra), (ways[0], []), (ways[1], []))]
+        for src, more, s in tries:                     # the usual order; testbench first if it defines macros; without our module
+            p = cpu.sh([*cmd, *s, *more[:2], *(src if src is ways[0] else bench + more[2:] + ["design_all.v"]), *(more[2:] if src is ways[0] else [])], cwd=d, timeout=120)
             if not p.returncode:
                 break
             first = first or complaint(text, p.stdout + p.stderr)
@@ -533,12 +543,12 @@ def watch(top):
     path, (names, clock) = P["where"][top], ports()
     at = f"@({'posedge' if clock[1] else 'negedge'} {path}.{clock[0]})" if clock else "@(" + " or ".join(f"{path}.{n}" for n, way, _ in names if way == "input") + ")"
     return f"""module rtlsleuth_watch;
-    real stop;
+    real stop, from;
     reg on = 0;
     initial begin
-        if ($test$plusargs("rtlsleuth_wave")) begin on = 1; $dumpfile("rtlsleuth.vcd"); $dumplimit(400000000); $dumpvars(0, {path}); end
-        if ($value$plusargs("rtlsleuth_stop=%f", stop)) begin #(stop) $finish; end
+        if ($test$plusargs("rtlsleuth_wave")) begin on = 1; if ($value$plusargs("rtlsleuth_from=%f", from)) #(from); $dumpfile("rtlsleuth.vcd"); $dumplimit(400000000); $dumpvars(0, {path}); end
     end
+    initial if ($value$plusargs("rtlsleuth_stop=%f", stop)) begin #(stop) $finish; end
     {f'always {at} if (on) $display("%cE%0.4f", 1, $realtime);' if names or clock else ''}
 endmodule
 """
@@ -592,7 +602,7 @@ def _judge(text, rc, top, ended):
     return None
 
 
-def simulate(d, test, vcd=None, stop=None, limit=None):
+def simulate(d, test, vcd=None, stop=None, limit=None, start=0):
     """(first failure or None, printed lines, times of the clock edges)"""
     top, seed = test
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as w:
@@ -600,6 +610,7 @@ def simulate(d, test, vcd=None, stop=None, limit=None):
         args = [f"+{P['seed']}={seed}"] if seed is not None else []
         args += ["+rtlsleuth_wave"] if vcd else []
         args += [f"+rtlsleuth_stop={stop:.4f}"] if stop else []
+        args += [f"+rtlsleuth_from={start:.4f}"] if start else []
         out, rc, ended = cpu.sh_file([cpu.VVP, "-n", str(Path(d, f"{top}.vvp")), *args], w, limit or LIMIT)
         if vcd and Path(w, "rtlsleuth.vcd").exists():
             shutil.move(str(Path(w, "rtlsleuth.vcd")), vcd)
@@ -646,6 +657,10 @@ def check(d, test, seed=0, vcd=None):
                 return diff
         if vcd:
             again, _, diff["edges"] = simulate(d, test, vcd, diff["time"] * 1.02 + 200)
+            k = bisect_left(diff["edges"], diff["time"]) - WINDOW
+            if ports()[1] and k > 0 and Path(vcd).exists() and Path(vcd).stat().st_size > BIG:       # it would be cut off before the failure
+                again, _, diff["edges"] = simulate(d, test, vcd, diff["time"] * 1.02 + 200, start=diff["edges"][k])
+                diff["got"] += f" (the waveform starts at cycle {k + 1})"
             if not ports()[1] and again and again["got"] == diff["got"]:      # no clock: the order of the output says which inputs were seen
                 diff["edges"] = [-1.0, *diff["edges"]]
                 diff["cycle"] = again["seen"] + 1
@@ -727,7 +742,9 @@ def start(d):
     outs = [(n, b) for n, way, b in ports()[0] if way == "output"]
     if not outs:
         raise Problem("no trace: " + P.get("no_trace", "the design has no outputs"))
-    n, b = next(((n, b) for n, b in outs if re.search(rf"\b{re.escape(n)}\b", d["got"])), outs[0])
+    pairs = [dict(re.findall(r"([\w.]+)\s*=\s*(\S+)", x)) for x in (d["want"], d["got"])]
+    wrong = {k.split(".")[-1] for k in pairs[0] if k in pairs[1] and pairs[0][k] != pairs[1][k]}        # name=value with another value than expected
+    n, b = next(((n, b) for n, b in outs if n in wrong), None) or next(((n, b) for n, b in outs if re.search(rf"\b{re.escape(n)}\b", d["got"])), outs[0])
     return n, 0, b - 1, d["cycle"]
 
 
