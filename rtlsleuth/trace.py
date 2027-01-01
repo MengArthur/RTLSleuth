@@ -238,6 +238,21 @@ class Trace:
 
     def step(self, name, cycle):
         """One step back: which source line set this signal, under which conditions, from which values."""
+        r, alias = self._edge(name, cycle)
+        if r["reg"] and self._kept(r):            # the register only kept its value: go to the edge that wrote it
+            for c in range(cycle - 1, 1, -1):
+                q, other = self._edge(name, c)
+                if not self._kept(q):
+                    r, alias = q, other
+                    r["held"] = cycle
+                    break
+            else:
+                r["start"] = True                 # no clock edge wrote it so far
+        r["line"] = self._assignment(name, r, alias)
+        return r
+
+    def _edge(self, name, cycle):
+        """The logic in front of this signal in this one cycle, and the other names of the signal"""
         base, lo, hi = self.part(name)
         bits = [b for b in (self.nets[base] if lo is None else self.nets[base][lo:hi + 1]) if isinstance(b, int)]
         r = {"signal": name, "cycle": cycle, "value": self.value(name, cycle), "lines": [], "cond": {}, "data": {}, "reg": False, "op": False, "win": [], "_seen": set()}
@@ -251,17 +266,8 @@ class Trace:
                 r["input"] = True
             else:
                 self._walk(c, name, cycle, r, 0, sel=self._sel(bits, c))
-        r["line"] = self._assignment(name, r, self.alias[bits[0]] if self.split and bits else ())
         r.pop("_seen", None)
-        if r["reg"] and cycle > 1 and self._kept(r):
-            c = cycle - 1                         # the register only kept its value: go to the edge that wrote it
-            while c > 1:
-                q = self.step(name, c)
-                if not self._kept(q):
-                    q["held"] = cycle
-                    return q
-                c = q["cycle"] - 1
-        return r
+        return r, self.alias[bits[0]] if self.split and bits else ()
 
     @staticmethod
     def _kept(s):                 # a register that was not written: its next value is its old value, with no logic in between
@@ -440,7 +446,7 @@ class Trace:
             s = self.step(n, c)
             s["depth"] = d
             out.append(s)
-            if d < depth:
+            if d < depth and not s.get("start"):
                 todo += [(m, k, d + 1) for (m, k) in list(s["data"])[:width]]
         return out
 
@@ -469,6 +475,8 @@ class Trace:
             return t + f"   (input of the {'design' if self.split else 'CPU'})"
         if s.get("held"):
             t += f", unchanged until cycle {s['held']}"
+        if s.get("start"):
+            return t + "   (register, not written by any clock edge up to here: it still has its value from the start or an asynchronous reset)"
         if s["reg"]:
             t += f"   (register, set by the clock edge after cycle {s['cycle'] - 1})"
         if s["line"]:

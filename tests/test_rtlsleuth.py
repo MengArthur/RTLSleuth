@@ -182,6 +182,24 @@ def test_uploaded_design_fails_and_its_patch_applies(tmp_path):
     assert custom.restore("add.v", custom.split(fixed)["add.v"]) == files[0]["text"].replace("a - b", "a + b")
 
 
+@yosys
+def test_trace_of_a_register_that_was_never_written(tmp_path, monkeypatch):
+    """It took twice as long with every cycle, so the answer never came."""
+    import custom
+    files = [{"name": "top.v", "text": "module top(input clk, rst_n, we, d, output reg q);\n  reg seen;\n  always @(posedge clk or negedge rst_n)\n    if (!rst_n) seen <= 0;\n"
+                                       "    else if (we) seen <= d;\n  always @(posedge clk) q <= seen;\nendmodule\n"},
+             {"name": "tb.v", "text": "module tb;\n  reg clk = 0, rst_n = 1, we = 0, d = 1; wire q;\n  top u(clk, rst_n, we, d, q);\n  always #5 clk = ~clk;\n"
+                                      "  initial begin\n    #1 rst_n = 0; #1 rst_n = 1;\n    repeat (300) @(posedge clk);\n"
+                                      "    #1 if (q !== 1) $display(\"ERROR q=%b\", q); else $display(\"PASS\");\n    $finish;\n  end\nendmodule\n"}]
+    text = custom.save(tmp_path, files)
+    custom.first_run(text)
+    (tmp_path / "input.v").write_text(text, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(custom.target_session, "SESSIONS", tmp_path)
+    s = custom.Session("design", "D", "never_written", target="custom", source=str(tmp_path / "input.v"))
+    out = s.call("why", {"signal": "seen", "cycle": 299, "reason": "test"})
+    assert "seen = 0 in cycle 299" in out and "not written by any clock edge" in out and out.count("seen =") == 1
+
+
 def test_included_design_file_other_encoding_and_name(tmp_path):
     """The repaired line is in an included file with a Chinese name and Big5 comments; the bytes around it stay the same."""
     import custom
