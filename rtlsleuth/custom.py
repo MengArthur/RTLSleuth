@@ -48,7 +48,7 @@ SECONDS = {"s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1, "ps": 1e-3, "fs": 1e-6}     
 JOINED = "design.v"                                        # name of several design files put together
 FILE, TOP = JOINED, ""
 LIMIT = 120                                               # seconds for one simulation
-WINDOW, BIG = 1000, 150_000_000                           # a waveform above this size is recorded again, only this many clock cycles before the failure
+WINDOW, BIG = 1000, 390_000_000                           # a waveform of this size was cut off ($dumplimit below): record it again, only this many clock cycles before the failure
 P = None                                                  # the loaded project
 
 
@@ -532,7 +532,7 @@ def build(text, d):
             p = cpu.sh([*cmd, *s, *more[:2], *(src if src is ways[0] else bench + more[2:] + ["design_all.v"]), *(more[2:] if src is ways[0] else [])], cwd=d, timeout=120)
             if not p.returncode:
                 break
-            first = first or complaint(text, p.stdout + p.stderr)
+            first = first or (None if s else complaint(text, p.stdout + p.stderr))          # with the delays Icarus also complains about what it does not support
         else:
             raise cpu.CompileError(first)
     return d
@@ -549,7 +549,7 @@ def watch(top):
         if ($test$plusargs("rtlsleuth_wave")) begin on = 1; if ($value$plusargs("rtlsleuth_from=%f", from)) #(from); $dumpfile("rtlsleuth.vcd"); $dumplimit(400000000); $dumpvars(0, {path}); end
     end
     initial if ($value$plusargs("rtlsleuth_stop=%f", stop)) begin #(stop) $finish; end
-    {f'always {at} if (on) $display("%cE%0.4f", 1, $realtime);' if names or clock else ''}
+    {f'always {at} if (on) $display("%cE%0.4f", 1, $realtime);' if clock or any(way == 'input' for _, way, _ in names) else ''}
 endmodule
 """
 
@@ -660,7 +660,7 @@ def check(d, test, seed=0, vcd=None):
             k = bisect_left(diff["edges"], diff["time"]) - WINDOW
             if ports()[1] and k > 0 and Path(vcd).exists() and Path(vcd).stat().st_size > BIG:       # it would be cut off before the failure
                 again, _, diff["edges"] = simulate(d, test, vcd, diff["time"] * 1.02 + 200, start=diff["edges"][k])
-                diff["got"] += f" (the waveform starts at cycle {k + 1})"
+                diff["start"] = k + 1
             if not ports()[1] and again and again["got"] == diff["got"]:      # no clock: the order of the output says which inputs were seen
                 diff["edges"] = [-1.0, *diff["edges"]]
                 diff["cycle"] = again["seen"] + 1
@@ -755,8 +755,9 @@ class Wave(trace.Trace):
         e = [x * unit for x in edges]
 
         def at(t):
-            k = bisect_right(e, t + 1e-6)                                 # number of edges up to this time
-            if fail and k == fail[0] and t >= fail[1] * unit - 1e-6:
+            near = max(1e-6, t * 1e-12)                                   # without a `timescale the unit is a second: 65 s = 6.5e10 ns, too big for a fixed limit
+            k = bisect_right(e, t + near)                                 # number of edges up to this time
+            if fail and k == fail[0] and t >= fail[1] * unit - near:
                 return 10 * k + .5                                        # the testbench changed it after the failing check: not seen in this cycle
             a, b = e[k - 1] if k else 0.0, e[k] if k < len(e) else (e[-1] if e else 0.0) + 1e9
             return 10 * (k - 1) + 1 + 8 * min(1.0, max(0.0, (t - a) / max(b - a, 1e-9)))
@@ -812,7 +813,7 @@ class Session(target_session.Session):
                 if new:
                     d = self.c["diff"] = new
                 else:
-                    d["edges"] = simulate(v, self.c["test"], str(vcd), d["time"] * 1.02 + 200)[2]
+                    d["edges"], d["start"] = simulate(v, self.c["test"], str(vcd), d["time"] * 1.02 + 200)[2], 0
                     if d["cycle"] and not ports()[1]:
                         d["edges"] = [-1.0, *d["edges"]]
             if not vcd.exists():
@@ -830,6 +831,7 @@ class Session(target_session.Session):
             e, k = d.get("edges", []), d["cycle"]
             cut = k and (ports()[1] or k <= len(e) and e[k - 1] < d["time"] - 1e-6)
             self.tr = Wave(net, vcd, self.text, e, P["unit"], depth, (k, d["time"]) if cut else None)
+            self.tr.begin = d.get("start", 0)
         return self.tr
 
     def t_case(self):
@@ -840,7 +842,7 @@ class Session(target_session.Session):
         one = lambda s: s.replace("\n", " ")
         return "\n".join([spec(), "", "The design can have several independent bugs; this failure shows one of them.",
                           f"{c['fails']} of {P['seeds']} tests fail at the moment.",
-                          f"First difference, in clock cycle {d['cycle']}: {d['field']}: wanted {one(d['want'])}, got {one(d['got'])}",
+                          f"First difference, in clock cycle {d['cycle']}: {d['field']}: wanted {one(d['want'])}, got {one(d['got'])}" + (f" (the waveform starts at cycle {d['start']})" if d.get("start") else ""),
                           "", f"Testbench {bench} in {P['bench_file'][bench]}" + (f", seed {seed}" if seed is not None else "") + f", simulation time {d['time']:g}. Output around the failure:",
                           *("  " + l for l in d["log"])])
 

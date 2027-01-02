@@ -65,6 +65,15 @@ def show(v):
     return hex(int(v, 2)) if len(v) > 1 else v
 
 
+def constant(text, width):
+    """"4'd6;" -> 6, cut to the width of the signal; None for everything that is not one plain number"""
+    m = re.match(r"\s*(?:#\s*[\w.]+\s*)?(?:(\d*)\s*'([bodhBODH])\s*([0-9a-fA-F_]+)|(\d[\d_]*))\s*;", text)
+    if not m:
+        return None
+    n = int(m[4].replace("_", "")) if m[4] else int(m[3].replace("_", ""), {"b": 2, "o": 8, "d": 10, "h": 16}[m[2].lower()])
+    return n % (1 << min(width, int(m[1] or width)))
+
+
 def skipped(source):
     """Line numbers that the preprocessor removes. A macro that may come from a tool or an include file is unknown: both branches count as used."""
     known, stack, out, other = {}, [], set(), "`include" in source           # known: {macro: True (`define) or False (`undef)}
@@ -120,6 +129,7 @@ class Trace:
                 if isinstance(b, int) and (b not in self.name or self._rank(n) < self._rank(self.name[b][0])):
                     self.name[b] = (n, i)
         self.memo = {}
+        self.begin = 0                            # first cycle of the waveform; later than 0 if only the end of a long run was recorded
 
     @staticmethod
     def _rank(n):                 # one wire can have several names: prefer the CPU's own signal over a submodule port
@@ -240,14 +250,14 @@ class Trace:
         """One step back: which source line set this signal, under which conditions, from which values."""
         r, alias = self._edge(name, cycle)
         if r["reg"] and self._kept(r):            # the register only kept its value: go to the edge that wrote it
-            for c in range(cycle - 1, 1, -1):
+            for c in range(cycle - 1, self.begin, -1):
                 q, other = self._edge(name, c)
                 if not self._kept(q):
                     r, alias = q, other
                     r["held"] = cycle
                     break
             else:
-                r["start"] = True                 # no clock edge wrote it so far
+                r["start"] = True                 # no recorded clock edge wrote it so far
         r["line"] = self._assignment(name, r, alias)
         return r
 
@@ -269,9 +279,15 @@ class Trace:
         r.pop("_seen", None)
         return r, self.alias[bits[0]] if self.split and bits else ()
 
-    @staticmethod
-    def _kept(s):                 # a register that was not written: its next value is its old value, with no logic in between
-        return s["reg"] and not s["op"] and list(s["data"]) == [(s["signal"], s["cycle"] - 1)]
+    def _kept(self, s):           # a register that was not written: its next value is its old value (maybe under another name of the same wire), with no logic in between
+        if not s["reg"] or s["op"] or len(s["data"]) != 1:
+            return False
+        (name, cycle), = s["data"]
+        return cycle == s["cycle"] - 1 and (name == s["signal"] or self._wires(name) == self._wires(s["signal"]))
+
+    def _wires(self, name):
+        name, lo, hi = self.part(name)
+        return self.nets[name] if lo is None else self.nets[name][lo:hi + 1]
 
     def _place(self, c):
         """(line, column) after which a case branch starts, and the last line of the whole case / if."""
@@ -394,7 +410,7 @@ class Trace:
                 if self.bit(C["WR_EN"][q * dw + bit[0]], k) == "1" and self.bits(C["WR_ADDR"][q * ab:(q + 1) * ab], k) == addr:
                     self._operand([C["WR_DATA"][q * dw + i] for i in bit], k, r, "data", 0)
                     return f"{name}, written by the clock edge after cycle {k}"
-        return f"{name}, never written"
+        return f"{name}, " + (f"written before the waveform starts at cycle {self.begin}, or never" if self.begin else "never written")
 
     def _memory(self, C, cy, r):
         """A register-file read: find the write that put the value there."""
@@ -422,6 +438,13 @@ class Trace:
         if self.split and r.get("span"):                  # the always block or expression the value comes from: it is in the right module
             cand = [l for l in cand if r["span"][0] <= l <= r["span"][1]] or cand
         words = {self.part(n)[0].split(".")[-1] for n, _ in r["data"]}
+        if not r["data"] and not r["op"] and name in self.wave and self.part(name)[1] is None and "x" not in r["value"]:
+            def differs(l):                       # a constant was written: not by a line whose only assignment gives the whole signal another constant
+                text = self.src[l - 1].split("//")[0]
+                m = list(pat.finditer(text))
+                v = constant(text[m[0].end():], len(r["value"])) if len(m) == 1 and not m[0][1] and re.match(rf"{re.escape(short)}\s*(<=|=)", m[0][0]) else None
+                return v is not None and v != int(r["value"], 2)
+            cand = [l for l in cand if not differs(l)] or cand
 
         def match(l):                             # how many of the values that were used does this line mention?
             text = pat.split(self.src[l - 1].split("//")[0], maxsplit=1)[-1]
@@ -440,7 +463,7 @@ class Trace:
         out, seen, todo = [], set(), [(name, cycle, 0)]
         while todo:
             n, c, d = todo.pop(0)
-            if (n, c) in seen or c < 1:
+            if (n, c) in seen or c <= self.begin:
                 continue
             seen.add((n, c))
             s = self.step(n, c)
@@ -456,7 +479,7 @@ class Trace:
         heap, seen, out = [(0, 0, name, cycle)], set(), {}
         while heap and len(out) < limit:
             cost, _, n, c = heappop(heap)
-            if (n, c) in seen or c < 1:
+            if (n, c) in seen or c <= self.begin:
                 continue
             s = self.step(n, c)
             seen |= {(n, c), (n, s["cycle"])}
@@ -476,6 +499,8 @@ class Trace:
         if s.get("held"):
             t += f", unchanged until cycle {s['held']}"
         if s.get("start"):
+            if self.begin:
+                return t + f"   (register, written before the waveform starts at cycle {self.begin}, or never)"
             return t + "   (register, not written by any clock edge up to here: it still has its value from the start or an asynchronous reset)"
         if s["reg"]:
             t += f"   (register, set by the clock edge after cycle {s['cycle'] - 1})"

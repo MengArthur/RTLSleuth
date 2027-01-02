@@ -13,8 +13,7 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "third_party" / "picorv32" / "picorv32.v"
 TB = HERE / "tb" / "tb.v"
 _msys = Path("C:/msys64/mingw64/bin")
-IVERILOG = shutil.which("iverilog") or str(_msys / "iverilog.exe")
-VVP = shutil.which("vvp") or str(_msys / "vvp.exe")
+IVERILOG, VVP = (shutil.which(n) or (str(_msys / f"{n}.exe") if os.name == "nt" else n) for n in ("iverilog", "vvp"))
 
 
 def sh(cmd, **k):
@@ -63,7 +62,12 @@ PROCS, HALT = set(), threading.Event()
 def _start(cmd, **k):
     if HALT.is_set():
         raise RuntimeError("Stopped.")
-    p = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL, **k)
+    try:
+        p = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL, **k)
+    except FileNotFoundError:
+        if shutil.which(cmd[0]):
+            raise
+        raise RuntimeError(f"{Path(cmd[0]).stem} not found. Install Icarus Verilog 12 and put it on the PATH.") from None
     PROCS.add(p)
     return p
 

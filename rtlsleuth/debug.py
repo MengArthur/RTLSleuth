@@ -145,5 +145,7 @@ if __name__ == "__main__":
         sys.exit(str(e))
     except cpu.CompileError as e:
         sys.exit(f"the design does not compile:\n{e}")
+    except RuntimeError as e:                              # a missing program, or the agent could not run
+        sys.exit(str(e))
     if log:
         print(f"{RUNS / name}: patch.diff, fixed.v, report.md")

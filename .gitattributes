@@ -1,0 +1,2 @@
+# the same line ends everywhere, so that saved patches apply
+* text=auto eol=lf

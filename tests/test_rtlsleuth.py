@@ -198,13 +198,14 @@ def test_long_run_keeps_the_waveform_before_the_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(custom, "BIG", 0)
     monkeypatch.setattr(custom, "WINDOW", 20)
     s = session(tmp_path, monkeypatch, "module top(input clk, rst, output reg [9:0] n, output reg odd);\n  always @(posedge clk) n <= rst ? 0 : n + 1;\n"
-                                       "  always @(posedge clk) odd <= rst ? 0 : n == 249 ? odd : ~odd;\nendmodule\n",
+                                       "  always @(posedge clk) odd <= rst ? 0 : n == 249 ? odd : ~odd;\n  reg [3:0] cfg;\n  always @(posedge clk) if (rst) cfg <= 7;\nendmodule\n",
                 "module tb;\n  reg clk = 0, rst = 1; wire [9:0] n; wire odd;\n  top u(clk, rst, n, odd);\n  always #5 clk = ~clk;\n  always @(negedge clk) if (!rst && odd !== n[0]) begin\n"
                 "    $display(\"ERROR n=%0d odd=%b\", n, odd); $finish;\n  end\n  initial begin repeat (3) @(negedge clk); rst = 0; #5000 $display(\"PASS\"); $finish; end\nendmodule\n")
     d = s.c["diff"]
-    assert "n=250" in d["got"] and f"the waveform starts at cycle {d['cycle'] - 19}" in d["got"]
+    assert "n=250" in d["got"] and d["start"] == d["cycle"] - 19 and f"the waveform starts at cycle {d['start']}" in s.call("case", {"reason": "test"})
     out = s.call("values", {"signals": ["n", "odd"], "start": d["cycle"] - 1, "end": d["cycle"], "reason": "test"})
     assert "0xfa" in out and "x" not in out.replace("0x", "")
+    assert "written before the waveform starts" in s.call("why", {"signal": "cfg", "cycle": d["cycle"], "reason": "test"})
 
 
 @yosys
@@ -272,3 +273,82 @@ def test_trace_ignores_lines_that_are_not_compiled():
     cpu_text = cpu.GOLDEN.read_text(encoding="utf-8")
     bad = [i for i, l in enumerate(cpu_text.splitlines(), 1) if "rvfi_rd_addr <=" in l and "^ 1" in l]
     assert bad and set(bad) <= trace.skipped(cpu_text)
+
+
+@yosys
+def test_line_and_cycle_without_a_timescale(tmp_path, monkeypatch):
+    """A constant in the other branch belongs to the other line. Without a timescale the unit is a second, and the large numbers are not exact."""
+    design = ("module top(input clk, s, output reg [3:0] q, output reg r);\n  always @(posedge clk)\n    case (s)\n      1'b0: q <= 4'd5;\n      default: q <= 4'd6;\n    endcase\n"
+              "  always @(posedge clk)\n    if (s)\n      r <= 1'b0;\n    else\n      r <= 1'b1;\nendmodule\n")
+    bench = ("module tb;\n  reg clk = 0, s = 0; wire [3:0] q; wire r;\n  top u(clk, s, q, r);\n  always #5 clk = ~clk;\n  always @(negedge clk) s = ~s;\n"
+             "  initial begin repeat (60) @(posedge clk); $display(\"ERROR\"); $finish; end\nendmodule\n")
+    t = session(tmp_path, monkeypatch, design, bench).tracer()
+    for c in range(2, 58):
+        s = int(t.value("s", c - 1))
+        assert int(t.value("q", c), 2) == 5 + s and t.step("q", c)["line"] == 4 + s
+        assert int(t.value("r", c)) == 1 - s and t.step("r", c)["line"] == (9 if s else 11)
+
+
+@yosys
+@pytest.mark.parametrize("taken, decl", [("begin q[7:4] <= 4'd1; q[3:0] <= 4'd5; end", ""), ("for (i = 0; i < 8; i = i + 1) q[i] <= 1'b1;", "integer i;"),
+                                         ("if (a) q <= 5; else q <= 6;", ""), ("case (a) 1'b0: q <= 5; default: q <= 6; endcase", ""), ("q <= 4'sb1000;", "")])
+def test_constant_in_parts_or_with_others_on_its_line(tmp_path, monkeypatch, taken, decl):
+    design = (f"module top(input clk, s, a, input [7:0] d, output reg [7:0] q);\n  {decl}\n  always @(posedge clk)\n    if (s)\n      {taken}\n    else\n      q <= d;\nendmodule\n")
+    bench = ("module tb;\n  reg clk = 0, s = 0, a = 0; reg [7:0] d = 3; wire [7:0] q;\n  top u(clk, s, a, d, q);\n  always #5 clk = ~clk;\n  always @(negedge clk) {s, a} = {s, a} + 1;\n"
+             "  initial begin repeat (20) @(posedge clk); $display(\"ERROR\"); $finish; end\nendmodule\n")
+    t = session(tmp_path, monkeypatch, design, bench).tracer()
+    for c in range(3, 18):
+        assert t.step("q", c)["line"] == (5 if t.value("s", c - 1) == "1" else 7)
+
+
+def test_plain_numbers():
+    import trace
+    assert [trace.constant(x, 4) for x in (" 4'd6;", "0;", " #1 1'b1;", "8'hF3;", "a + 1;", "{4{1'b0}};", "4'bx;", "4'sb1000;")] == [6, 0, 1, 3, None, None, None, None]
+
+
+def test_agent_gets_the_whole_prompt_and_its_limits(tmp_path, monkeypatch):
+    """Claude Code can be a claude.cmd (npm on Windows): an argument with a line end would cut off everything after it, also the tool limits."""
+    import run
+    (tmp_path / "fake.py").write_text("import json, pathlib, sys\npathlib.Path(__file__).with_name('got.json').write_text(json.dumps([sys.argv[1:], sys.stdin.buffer.read().decode('utf-8')]))\n")
+    fake = tmp_path / ("claude.cmd" if os.name == "nt" else "claude")
+    fake.write_text(f'@"{sys.executable}" "{tmp_path / "fake.py"}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path / "fake.py"}" "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("CLAUDE_BIN", str(fake))
+    prompt = "first line\nsecond \u884c & \"quoted\" %PATH%\n"
+    with pytest.raises(RuntimeError):                         # the fake one leaves no log
+        run.agent({"id": "x"}, prompt, ["case", "why"], tmp_path / "log.json", "haiku", 60)
+    args, text = json.loads((tmp_path / "got.json").read_text())
+    assert text == prompt and "--strict-mcp-config" in args and args[args.index("--tools") + 1] == "" and args[args.index("--model") + 1] == "haiku"
+    assert args[args.index("--allowedTools") + 1] == "mcp__rtl__case,mcp__rtl__why"
+    monkeypatch.setenv("CLAUDE_BIN", str(tmp_path / "missing"))
+    with pytest.raises(RuntimeError, match="Claude Code cannot be started"):
+        run.agent({"id": "x"}, prompt, ["case"], tmp_path / "log.json", "haiku", 60)
+
+
+def test_missing_simulator_is_named():
+    with pytest.raises(RuntimeError, match="iverilog not found"):
+        cpu.sh(["no_such_folder/iverilog", "-V"])
+
+
+@yosys
+def test_register_written_only_by_the_first_edge(tmp_path, monkeypatch):
+    s = session(tmp_path, monkeypatch, "module top(input clk, load, input [3:0] d, output reg [3:0] cycle, output [3:0] y);\n  reg [3:0] cfg;\n  always @(posedge clk) if (load) cfg <= d + 1;\n"
+                                       "  always @(posedge clk) cycle <= 0;\n  assign y = cfg;\nendmodule\n",
+                "module tb;\n  reg clk = 0, load = 1; reg [3:0] d = 5; wire [3:0] cycle, y;\n  top u(clk, load, d, cycle, y);\n  always #5 clk = ~clk;\n"
+                "  initial begin @(negedge clk) load = 0; repeat (20) @(negedge clk); if (y !== 5) $display(\"ERROR y=%0d\", y); $finish; end\nendmodule\n")
+    out = s.call("why", {"signal": "cfg", "cycle": 15, "reason": "test"})
+    assert "cfg = 0x6 in cycle 1, unchanged until cycle 15" in out and "cfg <= d + 1" in out and "d=0x5" in out
+
+
+def test_compiler_message_is_the_real_one_and_no_inputs(tmp_path, monkeypatch):
+    """A specify path that Icarus cannot use must not hide the mistake in the design; a design without inputs has no event to watch."""
+    import custom
+    bench = "module tb;\n  reg [1:0] a = 0; wire [1:0] y;\n  top u(a, y);\n  initial begin #10 $display(\"PASS\"); $finish; end\nendmodule\n"
+    good = "`timescale 1ns/1ns\nmodule top(input [1:0] a, output [1:0] y);\n  assign y = a;\n  specify (a[0] => y[0]) = 1; (a[1] => y[1]) = 1; endspecify\nendmodule\n"
+    text = custom.save(tmp_path, [{"name": "top.v", "text": good}, {"name": "tb.v", "text": bench}])
+    custom.first_run(text)
+    with pytest.raises(cpu.CompileError, match="nothere"):
+        custom.build(text.replace("assign y = a;", "assign y = a + nothere;"), tmp_path)
+    monkeypatch.setitem(custom.P, "where", {"tb": "tb.u"})
+    monkeypatch.setattr(custom, "ports", lambda: ([["y", "output", 1]], None))
+    assert "always" not in custom.watch("tb")

@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -249,6 +250,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"                                  # on Windows two servers could share a port, and the old one would answer
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
@@ -257,5 +262,9 @@ if __name__ == "__main__":
     if a.demo:
         DEMO.update({digest(json.loads((f.parent / "files.json").read_text(encoding="utf-8"))): f.parent for f in sorted((cpu.HERE / "demo").glob("*/said.json"))})
     Handler.page = make_replay.page(make_replay.recorded(), live=True).encode("utf-8")
+    try:
+        server = Server(("127.0.0.1", a.port), Handler)
+    except OSError as e:
+        raise SystemExit(f"Port {a.port} cannot be used ({e.strerror}). Close the other server or choose another one with --port.")
     print(f"http://127.0.0.1:{a.port}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    server.serve_forever()

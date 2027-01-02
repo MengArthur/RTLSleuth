@@ -5,6 +5,7 @@
 <https://github.com/hammad-a/verilog_repair>. The benchmark repository is under the MIT licence (`LICENSE`).
 Some designs in it come from other projects and keep their own licence, stated in the header of each file:
 SHA-3 (Apache 2.0), Tate pairing (LGPL 3 or later), Reed-Solomon decoder (GPL 3 or later), I2C (its own permissive terms).
+The full texts are in `LICENSE-Apache-2.0.txt`, `LICENSE-LGPL-3.0.txt` and `LICENSE-GPL-3.0.txt`.
 
 Each folder is one case: `buggy.v` and `correct.v` (the same source file), `tb.v` (testbench), the other source files.
 `../cirfix.py` runs and grades them; `python cirfix.py check` verifies the data.

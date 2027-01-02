@@ -70,7 +70,7 @@ Tokens and cost are means per session. Compared CPU by CPU: 13 points more repai
 | Test feedback → + shrinking | 34 → 35 | 38% fewer |
 | → + back-trace and Skill | 35 → 43 | another 15% fewer (95% interval −1% to 28%) |
 
-**A clean check.** The last 19 CPUs use 20 new bugs that were written after the tools and the Skill were finished, and hide every name that identifies the CPU. RTLSleuth repaired 37 of 38 against 35 of 38, with 43% fewer tokens and 64% lower cost. The saving is confirmed; these bugs are easier, so the repair rates are close.
+**A clean check.** The last 19 CPUs use 20 new bugs that were written after the tools and the Skill were finished, and hide every name that identifies the CPU. RTLSleuth repaired 37 of 38 against 35 of 38, with 43% fewer tokens and 63% lower cost. The saving is confirmed; these bugs are easier, so the repair rates are close.
 
 **Other designs**
 
@@ -89,7 +89,7 @@ On the small designs (GPU, NPU) the agent also succeeds without the back-trace, 
 
 | Found by random tests | Shortest failing kernel | Also reported by |
 |---|---|---|
-| `CMP`/`BRnzp`: the flags for "less" and "greater" are swapped, and the subtraction is unsigned | 9 instructions | [PR 53](https://github.com/adam-maj/tiny-gpu/pull/53), [issue 65](https://github.com/adam-maj/tiny-gpu/issues/65) |
+| `CMP`/`BRnzp`: the flags for "less" and "greater" are swapped, and the subtraction is unsigned | 6 instructions | [PR 53](https://github.com/adam-maj/tiny-gpu/pull/53), [issue 65](https://github.com/adam-maj/tiny-gpu/issues/65) |
 | The next PC comes from the last thread of a block; with fewer than 4 threads that thread is off and the core hangs | 1 instruction | [PR 52](https://github.com/adam-maj/tiny-gpu/pull/52), [PR 48](https://github.com/adam-maj/tiny-gpu/pull/48) |
 
 The tests found both before these reports were read. The reports are older, so this is an independent confirmation, not a first discovery.
@@ -102,7 +102,7 @@ Needs Python 3.10+, [Icarus Verilog](https://github.com/steveicarus/iverilog) 12
 pip install -r requirements.txt
 cd rtlsleuth
 python app.py                       # the platform: http://127.0.0.1:8765
-python app.py --demo                # the same without an LLM: the example files show a saved run at its real pace
+python app.py --demo                # without an LLM: the FIFO and CPU revision A examples show a saved run at its real pace
 ```
 
 Upload your files (or pick an example), press **Run tests and debug**, and download the patch, the fixed files and a debug report.

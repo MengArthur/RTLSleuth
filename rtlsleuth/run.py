@@ -140,16 +140,17 @@ def agent(cfg, prompt, tools, f, model, timeout=3000):
             "RTLDEBUG_SESSION": json.dumps(cfg),
             **{k: os.environ[k] for k in ("PYTHONPATH", "RTLDEBUG_WORKERS") if k in os.environ}}}}}
         Path(d, "mcp.json").write_text(json.dumps(mcp))
-        cmd = [claude(), "-p", prompt, "--mcp-config", str(Path(d, "mcp.json")), "--strict-mcp-config", "--tools", "",
+        cmd = [claude(), "-p", "--mcp-config", str(Path(d, "mcp.json")), "--strict-mcp-config", "--tools", "",
                "--allowedTools", ",".join(f"mcp__rtl__{t}" for t in tools), "--model", model, "--output-format", "json", "--no-session-persistence"]
         t = time.time()
         try:
-            CHILD["process"] = p = subprocess.Popen(cmd, cwd=d, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                                    encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=os.name != "nt")
+            # the prompt goes through stdin: as an argument, claude.cmd (npm on Windows) cuts it and everything after it at the first line end
+            CHILD["process"] = p = subprocess.Popen(cmd, cwd=d, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=os.name != "nt")
             if CHILD["stop"]:
                 stop()
             try:
-                out, err = p.communicate(timeout=timeout)
+                out, err = (x.decode("utf-8", "replace") for x in p.communicate(prompt.encode("utf-8"), timeout=timeout))
             except subprocess.TimeoutExpired:
                 stop()
                 p.communicate()
@@ -157,6 +158,8 @@ def agent(cfg, prompt, tools, f, model, timeout=3000):
             finally:
                 CHILD["process"] = None
             r = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": err[-300:] or "the agent was stopped"}
+        except FileNotFoundError:
+            raise RuntimeError(f"Claude Code cannot be started: {cmd[0]} not found. Install it or set CLAUDE_BIN.") from None
         except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
             r = {"error": type(e).__name__}
     if not f.exists() or r.get("is_error") or r.get("error") and r["error"] != "TimeoutExpired":
